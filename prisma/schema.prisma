@@ -1,0 +1,542 @@
+generator client {
+  provider     = "prisma-client"
+  output       = "../src/generated/prisma"
+  moduleFormat = "cjs"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model Role {
+  roleId      String    @id @default(uuid()) @map("role_id")
+  roleName    String    @unique @map("role_name")
+  description String?
+  createdAt   DateTime  @default(now()) @map("created_at")
+  updatedAt   DateTime  @updatedAt @map("updated_at")
+  deletedAt   DateTime? @map("deleted_at")
+  accounts    Account[]
+
+  @@index([deletedAt])
+  @@map("roles")
+}
+
+model Account {
+  accountId                   String                @id @default(uuid()) @map("account_id")
+  googleId                    String?               @unique @map("google_id")
+  username                    String                @unique
+  password                    String?
+  type                        AccountType
+  email                       String?               @unique
+  status                      AccountStatusType     @default(ACTIVE)
+  roleId                      String                @map("role_id")
+  createdAt                   DateTime              @default(now()) @map("created_at")
+  updatedAt                   DateTime              @updatedAt @map("updated_at")
+  deletedAt                   DateTime?             @map("deleted_at")
+  role                        Role                  @relation(fields: [roleId], references: [roleId], onDelete: Cascade)
+  createdExamSessionHandlings ExamSessionHandling[]
+  createdExamSessions         ExamSession[]
+  createdExamSets             ExamSet[]
+  createdExams                Exam[]
+  profile                     Profile?
+  student                     Student?
+  teacher                     Teacher?
+  accountTokens               Token[]
+
+  @@index([deletedAt])
+  @@map("accounts")
+}
+
+model Profile {
+  profileId     String      @id @default(uuid()) @map("profile_id")
+  accountId     String      @unique @map("account_id")
+  fullName      String?     @map("full_name")
+  phoneNumber   String?     @map("phone_number")
+  dateOfBirth   DateTime?   @map("date_of_birth")
+  avatar        String?
+  publicId      String?     @map("public_id")
+  gender        GenderType?
+  faceEmbedding Float[]     @map("face_embedding")
+  account       Account     @relation(fields: [accountId], references: [accountId], onDelete: Cascade)
+
+  @@map("profiles")
+}
+
+model Student {
+  studentId            String                @id @default(uuid()) @map("student_id")
+  accountId            String                @unique @map("account_id")
+  studentCode          String                @unique @map("student_code")
+  departmentId         String?               @map("department_id")
+  enrollmentYear       Int?                  @map("enrollment_year")
+  examAttempts         ExamAttempt[]
+  examSessionHandlings ExamSessionHandling[]
+  account              Account               @relation(fields: [accountId], references: [accountId], onDelete: Cascade)
+  department           Department?           @relation(fields: [departmentId], references: [departmentId])
+
+  @@index([studentCode])
+  @@index([departmentId])
+  @@map("students")
+}
+
+model Teacher {
+  teacherId           String               @id @default(uuid()) @map("teacher_id")
+  accountId           String               @unique @map("account_id")
+  teacherCode         String               @unique @map("teacher_code")
+  departmentId        String?              @map("department_id")
+  examSessionTeachers ExamSessionTeacher[]
+  resultGradings      ResultGrading[]
+  teacherCourses      TeacherCourse[]
+  account             Account              @relation(fields: [accountId], references: [accountId], onDelete: Cascade)
+  department          Department?          @relation(fields: [departmentId], references: [departmentId])
+
+  @@index([departmentId])
+  @@map("teachers")
+}
+
+model Department {
+  departmentId String    @id @default(uuid()) @map("department_id")
+  name         String    @unique
+  courses      Course[]
+  students     Student[]
+  teachers     Teacher[]
+
+  @@map("departments")
+}
+
+model Token {
+  tokenId   String   @id @default(uuid()) @map("token_id")
+  accountId String   @map("account_id")
+  token     String   @unique
+  expiresAt DateTime @map("expires_at")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+  account   Account  @relation(fields: [accountId], references: [accountId], onDelete: Cascade)
+
+  @@index([accountId])
+  @@index([token])
+  @@index([expiresAt])
+  @@map("tokens")
+}
+
+model ExamSet {
+  examSetId    String        @id @default(uuid()) @map("exam_set_id")
+  name         String
+  courseId     String        @map("course_id")
+  createdBy    String        @map("created_by")
+  createdAt    DateTime      @default(now()) @map("created_at")
+  updatedAt    DateTime      @updatedAt @map("updated_at")
+  deletedAt    DateTime?     @map("deleted_at")
+  examSessions ExamSession[]
+  course       Course        @relation(fields: [courseId], references: [courseId], onDelete: Cascade)
+  creator      Account       @relation(fields: [createdBy], references: [accountId])
+  exams        Exam[]
+
+  @@unique([name, courseId])
+  @@index([courseId])
+  @@index([deletedAt])
+  @@map("exam_sets")
+}
+
+model Course {
+  courseId       String          @id @default(uuid()) @map("course_id")
+  name           String          @unique
+  departmentId   String          @map("department_id")
+  department     Department      @relation(fields: [departmentId], references: [departmentId], onDelete: Cascade)
+  examSets       ExamSet[]
+  teacherCourses TeacherCourse[]
+
+  @@index([departmentId])
+  @@map("courses")
+}
+
+model TeacherCourse {
+  teacherId String  @map("teacher_id")
+  courseId  String  @map("course_id")
+  course    Course  @relation(fields: [courseId], references: [courseId], onDelete: Cascade)
+  teacher   Teacher @relation(fields: [teacherId], references: [teacherId], onDelete: Cascade)
+
+  @@id([teacherId, courseId])
+  @@index([courseId])
+  @@map("teacher_courses")
+}
+
+model Exam {
+  examId          String           @id @default(uuid()) @map("exam_id")
+  examCodes       String[]         @map("exam_codes")
+  title           String           @unique
+  objectKey       String           @map("object_key")
+  examSetId       String           @map("exam_set_id")
+  createdBy       String           @map("created_by")
+  status          ExamStatus       @default(PENDING) @map("status")
+  createdAt       DateTime         @default(now()) @map("created_at")
+  updatedAt       DateTime         @updatedAt @map("updated_at")
+  deletedAt       DateTime?        @map("deleted_at")
+  hasEssay        Boolean          @default(false) @map("has_essay")
+  examAttempts    ExamAttempt[]
+  creator         Account          @relation(fields: [createdBy], references: [accountId])
+  examSet         ExamSet          @relation(fields: [examSetId], references: [examSetId], onDelete: Cascade)
+  parts           Part[]
+  questionAnswers QuestionAnswer[]
+
+  @@index([createdBy])
+  @@index([deletedAt])
+  @@map("exams")
+}
+
+model Part {
+  partId        String          @id @default(uuid()) @map("part_id")
+  partIndex     Int             @map("part_index")
+  examId        String          @map("exam_id")
+  content       String
+  mediaUrls     String[]        @map("media_urls")
+  exam          Exam            @relation(fields: [examId], references: [examId], onDelete: Cascade)
+  questionGroup QuestionGroup[]
+
+  @@unique([examId, partIndex])
+  @@map("parts")
+}
+
+model Question {
+  questionId     String          @id @default(uuid()) @map("question_id")
+  groupId        String?         @map("group_id")
+  questionNumber Int             @map("question_number")
+  questionType   QuestionType    @default(SINGLE_CHOICE) @map("question_type")
+  content        String
+  options        Json
+  answers        QuestionAnswer?
+  studentAnswers StudentAnswer[]
+  group          QuestionGroup?  @relation(fields: [groupId], references: [groupId])
+
+  @@unique([groupId, questionNumber])
+  @@map("questions")
+}
+
+model QuestionGroup {
+  groupId     String   @id @default(uuid()) @map("group_id")
+  partId      String   @map("part_id")
+  instruction String
+  groupIndex  Int      @map("group_index")
+  mediaUrls   String[] @map("media_urls")
+
+  part      Part       @relation(fields: [partId], references: [partId], onDelete: Cascade)
+  questions Question[]
+
+  @@map("question_groups")
+}
+
+model QuestionAnswer {
+  questionAnswerId String   @id @default(uuid()) @map("question_answer_id")
+  examId           String   @map("exam_id")
+  questionId       String   @unique @map("question_id")
+  correctAnswer    String[] @map("correct_answer")
+  points           Float    @default(0)
+  exam             Exam     @relation(fields: [examId], references: [examId], onDelete: Cascade)
+  question         Question @relation(fields: [questionId], references: [questionId], onDelete: Cascade)
+
+  @@unique([examId, questionId])
+  @@map("question_answers")
+}
+
+model ExamSession {
+  examSessionId        String                @id @default(uuid()) @map("exam_session_id")
+  examSessionCode      String                @unique @map("exam_session_code")
+  examSetId            String                @map("exam_set_id")
+  date                 DateTime
+  room                 String
+  duration             Int
+  status               ExamSessionStatus     @default(NOT_STARTED)
+  isCameraRequired     Boolean               @map("is_camera_required")
+  isLocked             Boolean               @default(false) @map("is_locked")
+  createdBy            String                @map("created_by")
+  examAttempts         ExamAttempt[]
+  examRegistrations    ExamRegistration[]
+  examSessionHandlings ExamSessionHandling[]
+  examSessionTeachers  ExamSessionTeacher[]
+  creator              Account               @relation(fields: [createdBy], references: [accountId])
+  examSet              ExamSet               @relation(fields: [examSetId], references: [examSetId], onDelete: Cascade)
+
+  @@index([examSetId])
+  @@index([status])
+  @@index([date])
+  @@index([examSetId, status])
+  @@map("exam_sessions")
+}
+
+model ExamSessionTeacher {
+  examSessionTeacherId String      @id @default(uuid()) @map("exam_session_teacher_id")
+  examSessionId        String      @map("exam_session_id")
+  teacherId            String      @map("teacher_id")
+  assignedAt           DateTime    @default(now()) @map("assigned_at")
+  examSession          ExamSession @relation(fields: [examSessionId], references: [examSessionId], onDelete: Cascade)
+  teacher              Teacher     @relation(fields: [teacherId], references: [teacherId], onDelete: Cascade)
+
+  @@unique([examSessionId, teacherId])
+  @@index([teacherId])
+  @@index([examSessionId])
+  @@map("exam_session_teachers")
+}
+
+model ExamSessionHandling {
+  examSessionHandlingId String               @id @default(uuid()) @map("exam_session_handling_id")
+  reason                String
+  studentId             String               @map("student_id")
+  examSessionId         String               @map("exam_session_id")
+  createdBy             String               @map("created_by")
+  type                  ProctoringHandleType
+  createdAt             DateTime             @default(now()) @map("created_at")
+  creator               Account              @relation(fields: [createdBy], references: [accountId], onDelete: Cascade)
+  examSession           ExamSession          @relation(fields: [examSessionId], references: [examSessionId], onDelete: Cascade)
+  student               Student              @relation(fields: [studentId], references: [studentId], onDelete: Cascade)
+
+  @@index([studentId])
+  @@index([examSessionId])
+  @@index([createdBy])
+  @@index([type])
+  @@map("exam_session_handlings")
+}
+
+model FraudDetail {
+  fraudDetailId String      @id @default(uuid()) @map("fraud_detail_id")
+  examAttemptId String      @map("exam_attempt_id")
+  fraudType     FraudType   @map("fraud_type")
+  occurredAt    DateTime    @default(now()) @map("occurred_at")
+  examAttempt   ExamAttempt @relation(fields: [examAttemptId], references: [examAttemptId], onDelete: Cascade)
+
+  @@index([examAttemptId])
+  @@index([fraudType])
+  @@index([occurredAt])
+  @@map("fraud_details")
+}
+
+model Result {
+  resultId       String          @id @default(uuid()) @map("result_id")
+  examAttemptId  String          @unique(map: "results_examAttemptId_key") @map("exam_attempt_id")
+  scoreDetail    Json?           @map("score_detail")
+  status         ResultStatus    @default(NOT_GRADED)
+  resultGradings ResultGrading[]
+  examAttempt    ExamAttempt     @relation(fields: [examAttemptId], references: [examAttemptId], onDelete: Cascade)
+
+  @@map("results")
+}
+
+model ResultGrading {
+  resultGradingId String            @id @default(uuid()) @map("result_grading_id")
+  resultId        String            @map("result_id")
+  teacherId       String            @map("teacher_id")
+  role            ResultGradingRole @default(REVIEWER)
+  status          GradingStatus     @default(ASSIGNED)
+  scoreDetail     Json?             @map("score_detail")
+  totalScore      Float?            @map("total_score")
+  comment         String?
+  gradedAt        DateTime          @default(now()) @map("graded_at")
+  result          Result            @relation(fields: [resultId], references: [resultId], onDelete: Cascade)
+  teacher         Teacher           @relation(fields: [teacherId], references: [teacherId], onDelete: Cascade)
+
+  @@unique([resultId, teacherId, role])
+  @@index([resultId])
+  @@index([teacherId])
+  @@index([role])
+  @@map("result_gradings")
+}
+
+model ExamAttempt {
+  examAttemptId  String            @id @default(uuid()) @map("exam_attempt_id")
+  studentId      String            @map("student_id")
+  examSessionId  String            @map("exam_session_id")
+  examId         String            @map("exam_id")
+  examCode       String            @map("exam_code")
+  status         ExamAttemptStatus @default(IN_PROGRESS)
+  warningCount   Int               @default(0) @map("warning_count")
+  ip             String
+  startTime      DateTime          @default(now()) @map("start_time")
+  endTime        DateTime?         @map("end_time")
+  fraudLevel     FraudLevel?       @map("fraud_level")
+  lastResumedAt  DateTime?         @default(now()) @map("last_resumed_at")
+  consumedTime   Int               @default(0) @map("consumed_time")
+  exam           Exam              @relation(fields: [examId], references: [examId], onDelete: Cascade)
+  examSession    ExamSession       @relation(fields: [examSessionId], references: [examSessionId], onDelete: Cascade)
+  student        Student           @relation(fields: [studentId], references: [studentId], onDelete: Cascade)
+  fraudDetails   FraudDetail[]
+  result         Result?
+  studentAnswers StudentAnswer[]
+
+  @@unique([studentId, examSessionId])
+  @@index([examId])
+  @@map("exam_attempts")
+}
+
+model StudentAnswer {
+  studentAnswerId String      @id @default(uuid()) @map("student_answer_id")
+  examAttemptId   String      @map("exam_attempt_id")
+  questionId      String      @map("question_id")
+  answerText      String?     @map("answer_text")
+  fileUrls        String[]    @map("file_urls")
+  examAttempt     ExamAttempt @relation(fields: [examAttemptId], references: [examAttemptId], onDelete: Cascade)
+  question        Question    @relation(fields: [questionId], references: [questionId], onDelete: Cascade)
+
+  @@unique([examAttemptId, questionId])
+  @@index([examAttemptId])
+  @@index([questionId])
+  @@map("student_answers")
+}
+
+model ExamRegistration {
+  examRegistrationId     String                     @id @default(uuid()) @map("exam_registration_id")
+  studentCode            String                     @map("student_code")
+  fullName               String                     @map("full_name")
+  dateOfBirth            DateTime?                  @map("date_of_birth")
+  examSessionId          String                     @map("exam_session_id")
+  status                 ExamRegistrationStatusType @default(REGISTERED)
+  faceVerificationResult FaceVerificationResult?    @map("face_verification_result")
+  isAccessGranted        Boolean                    @default(false) @map("is_access_granted")
+  candidateNumber        String                     @map("candidate_number")
+  examSession            ExamSession                @relation(fields: [examSessionId], references: [examSessionId], onDelete: Cascade)
+
+  @@unique([studentCode, examSessionId])
+  @@index([examSessionId, studentCode])
+  @@index([examSessionId])
+  @@map("exam_registrations")
+}
+
+model AuditLog {
+  logId         String      @id @default(uuid()) @map("log_id")
+  ipAddress     String?     @map("ip_address")
+  userAgent     String?     @map("user_agent")
+  accountId     String?     @map("account_id")
+  action        String
+  entityName    String      @map("entity_name")
+  entityId      String?     @map("entity_id")
+  createdAt     DateTime    @default(now()) @map("created_at")
+  endpoint      String?     @map("endpoint")
+  serviceName   String?     @map("service_name")
+  before        Json?
+  after         Json?
+  diff          Json?
+  status        StatusType?
+  metadata      Json?
+  retentionDate DateTime    @map("retention_date")
+
+  @@index([accountId])
+  @@index([createdAt(sort: Desc)])
+  @@index([action])
+  @@index([entityName, entityId])
+  @@map("audit_logs")
+}
+
+model Setting {
+  settingId       String  @id @default(uuid()) @map("setting_id")
+  logo            String?
+  backgroundImage String? @map("background_image")
+  audioTest       String? @map("audio_test")
+  singleton       Boolean @unique @default(true)
+
+  @@map("settings")
+}
+
+enum StatusType {
+  SUCCESS
+  FAILED
+  PENDING
+}
+
+enum AccountStatusType {
+  ACTIVE
+  INACTIVE
+}
+
+enum AccountType {
+  GOOGLE
+  LOCAL
+}
+
+enum ExamRegistrationStatusType {
+  REGISTERED
+  BLOCKED
+  BANNED
+  CANCELLED
+}
+
+enum ExamSetStatus {
+  APPROVED
+  PENDING
+  REJECTED
+}
+
+enum ExamStatus {
+  PENDING
+  ACCEPTED
+  REJECTED
+}
+
+enum GenderType {
+  MALE
+  FEMALE
+}
+
+enum FaceVerificationResult {
+  PASSED
+  FAILED
+}
+
+enum ExamSessionStatus {
+  NOT_STARTED
+  IN_PROGRESS
+  PAUSE
+  FINISHED
+}
+
+enum ExamAttemptStatus {
+  IN_PROGRESS
+  PAUSE
+  COMPLETED
+  DISCONNECTED
+  TRANSFERRED
+}
+
+enum FraudLevel {
+  LOW
+  MEDIUM
+  HIGH
+}
+
+enum FraudType {
+  FACE_MISMATCH
+  MULTIPLE_FACES_DETECTED
+  NO_FACE_DETECTED
+  TAB_SWITCHING
+  WINDOW_BLUR
+  IP_CHANGED
+  NETWORK_DISRUPTION
+}
+
+enum ProctoringHandleType {
+  WARNING
+  STOP_FOR_SESSION_TRANSFER
+  REPRIMAND
+  SUSPENSION
+}
+
+enum ResultGradingRole {
+  REVIEWER
+  FINAL_APPROVER
+}
+
+enum ResultStatus {
+  NOT_GRADED
+  PUBLISHED
+}
+
+enum GradingStatus {
+  ASSIGNED
+  GRADING
+  COMPLETED
+}
+
+enum QuestionType {
+  SINGLE_CHOICE
+  TRUE_FALSE
+  MULTIPLE_CHOICE
+  FILL_IN_THE_BLANK
+  ESSAY
+}
