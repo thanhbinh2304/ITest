@@ -13,6 +13,9 @@ RUN npx prisma generate
 # Build NestJS
 RUN npm run build
 
+# Tsc không copy file nhị phân (.node) của Prisma từ src sang dist, nên ta phải copy thủ công
+RUN cp src/generated/prisma/*.node dist/generated/prisma/
+
 FROM node:20-alpine
 
 WORKDIR /app
