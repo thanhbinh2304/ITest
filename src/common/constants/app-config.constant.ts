@@ -18,9 +18,9 @@ export const AppConfig = {
   },
 
   DOMAIN: {
-    FE: '',
-    BE: 'https://itest-c88n.onrender.com',
-    API_PY: 'https://api-face-fbv5.onrender.com'
+    FE: process.env.DOMAIN_FE || 'http://localhost:3001',
+    BE: process.env.DOMAIN_BE || 'http://localhost:3000',
+    API_PY: process.env.DOMAIN_API_PY || 'https://api-face-fbv5.onrender.com'
   },
   PASSWORD: {
     MIN_LENGTH: 6,

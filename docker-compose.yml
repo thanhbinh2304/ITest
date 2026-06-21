@@ -1,0 +1,37 @@
+version: '3.8'
+
+services:
+  backend:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: itest_backend
+    ports:
+      - "3000:3000"
+    env_file:
+      - .env
+    depends_on:
+      - redis
+    networks:
+      - itest_network
+    # Restart policy
+    restart: unless-stopped
+
+  redis:
+    image: redis:alpine
+    container_name: itest_redis
+    ports:
+      - "127.0.0.1:6379:6379"
+    volumes:
+      - redis_data:/data
+    command: redis-server --appendonly yes
+    networks:
+      - itest_network
+    restart: unless-stopped
+
+volumes:
+  redis_data:
+
+networks:
+  itest_network:
+    driver: bridge
