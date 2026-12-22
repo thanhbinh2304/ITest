@@ -14,6 +14,7 @@ logs
 docker-compose*.yml
 Dockerfile*
 nginx
+certbot
 README.md
 TEAM.md
 UPLOAD.md

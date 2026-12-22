@@ -3,6 +3,7 @@
 /node_modules
 /build
 certs
+certbot
 
 # Logs
 logs
