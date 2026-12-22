@@ -1,0 +1,230 @@
+name: CI/CD — Build, Push GHCR & Deploy
+
+on:
+  push:
+    branches: ["main", "master"]
+  pull_request:
+    branches: ["main", "master"]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  REGISTRY: ghcr.io
+  IMAGE_NAME: ${{ github.repository }}
+
+jobs:
+  # ================================
+  # 1. CI: Lint, Typecheck, Test, Build & Config Validation
+  # ================================
+  ci:
+    name: CI (Lint, Test, Build)
+    runs-on: ubuntu-latest
+
+    env:
+      PORT: "3000"
+      APP_NAME: "ITEST"
+      PROJECT_STAGE: ${{ secrets.PROJECT_STAGE }}
+      DIRECT_URL: ${{ secrets.DIRECT_URL }}
+      DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      LOGTAIL_TOKEN: ${{ secrets.LOGTAIL_TOKEN }}
+      LOGTAIL_ENDPOINT: ${{ secrets.LOGTAIL_ENDPOINT }}
+      LOGTAIL_LEVEL: "warn"
+      LOG_FILE_PATH: "logs/app.log"
+      RETENTION_DATE: 2
+      GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
+      GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
+      GOOGLE_CALLBACK_URL: ${{ secrets.GOOGLE_CALLBACK_URL }}
+      JWT_ACCESS_TOKEN_SECRET: ${{ secrets.JWT_ACCESS_TOKEN_SECRET }}
+      JWT_ACCESS_TOKEN_EXPIRE: "100m"
+      JWT_REFRESH_TOKEN_EXPIRE: "6d"
+      JWT_REFRESH_TOKEN_SECRET: ${{ secrets.JWT_REFRESH_TOKEN_SECRET }}
+      JWT_RESET_PASSWORD_SECRET: ${{ secrets.JWT_RESET_PASSWORD_SECRET }}
+      ALLOWED_EMAIL_DOMAINS: "hvnh.edu.vn"
+      SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+      SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+      SUPABASE_STORAGE_BUCKET_EXAM: "exams"
+      SUPABASE_SIGNED_URL_EXPIRES_IN: 3600
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      CLOUDINARY_CLOUD_NAME: ${{ secrets.CLOUDINARY_CLOUD_NAME }}
+      CLOUDINARY_API_KEY: ${{ secrets.CLOUDINARY_API_KEY }}
+      CLOUDINARY_API_SECRET: ${{ secrets.CLOUDINARY_API_SECRET }}
+      MAIN_FOLDER_UPLOAD_CLOUDINARY: "itest_uploads"
+      REDIS_HOST: ${{ secrets.REDIS_HOST }}
+      REDIS_PORT: ${{ secrets.REDIS_PORT }}
+      REDIS_PASSWORD: ${{ secrets.REDIS_PASSWORD }}
+      QUEUE_CONCURRENCY: "50"
+      QUEUE_LOCK_DURATION_MS: "60000"
+      QUEUE_DEFAULT_ATTEMPTS: "3"
+      QUEUE_BACKOFF_MS: "5000"
+      QUEUE_LIMITER_MAX: "20000"
+      LOCK_RENEW_TIME: "30000"
+
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20.x"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Generate Prisma Client
+        run: npx prisma generate
+
+      - name: Lint
+        run: npm run lint
+
+      - name: TypeScript typecheck
+        run: npx tsc --noEmit
+
+      - name: Run unit tests
+        run: npm test
+
+      - name: Build NestJS
+        run: npm run build
+
+      - name: Validate docker-compose.yml
+        run: |
+          cp .env.example .env
+          docker compose config -q
+          rm -f .env
+
+      - name: Validate Nginx config
+        run: |
+          docker run --rm --add-host=backend:127.0.0.1 \
+            -v "${PWD}/nginx/nginx.conf:/etc/nginx/nginx.conf:ro" \
+            -v "${PWD}/nginx/conf.d:/etc/nginx/conf.d:ro" \
+            nginx:1.27-alpine nginx -t
+
+  # ================================
+  # 2. Build Docker Image & Push to GHCR
+  # ================================
+  build-and-push:
+    name: Build & Push Docker Image (GHCR)
+    needs: ci
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+
+    outputs:
+      image_sha: ${{ steps.image_ref.outputs.image_sha }}
+
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GitHub Container Registry (GHCR)
+        if: github.event_name != 'pull_request'
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Extract Docker metadata
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+          tags: |
+            type=sha,prefix=sha-,format=short
+            type=raw,value=latest,enable={{is_default_branch}}
+
+      - name: Build and push Docker image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./Dockerfile
+          push: ${{ github.event_name != 'pull_request' }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Export pushed image reference
+        id: image_ref
+        shell: bash
+        run: |
+          IMAGE_LOWER="${REGISTRY}/${IMAGE_NAME,,}"
+          SHORT_SHA="${GITHUB_SHA::7}"
+          echo "image_sha=${IMAGE_LOWER}:sha-${SHORT_SHA}" >> "$GITHUB_OUTPUT"
+
+  # ================================
+  # 3. Deploy to VPS via SSH (BE + Nginx + Redis)
+  # ================================
+  deploy:
+    name: Deploy to VPS
+    needs: build-and-push
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Copy docker-compose.yml and nginx config to VPS
+        uses: appleboy/scp-action@v0.1.7
+        with:
+          host: ${{ secrets.VPS_HOST }}
+          username: ${{ secrets.VPS_USER }}
+          key: ${{ secrets.VPS_SSH_KEY }}
+          port: ${{ secrets.VPS_PORT || 22 }}
+          source: "docker-compose.yml,nginx"
+          target: ${{ secrets.VPS_APP_DIR || '/opt/itest' }}
+
+      - name: Pull image and restart services on VPS
+        uses: appleboy/ssh-action@v1.2.0
+        env:
+          VPS_APP_DIR: ${{ secrets.VPS_APP_DIR || '/opt/itest' }}
+          GHCR_USERNAME: ${{ secrets.GHCR_USERNAME || github.repository_owner }}
+          GHCR_TOKEN: ${{ secrets.GHCR_TOKEN }}
+          DEPLOY_IMAGE: ${{ needs.build-and-push.outputs.image_sha }}
+        with:
+          host: ${{ secrets.VPS_HOST }}
+          username: ${{ secrets.VPS_USER }}
+          key: ${{ secrets.VPS_SSH_KEY }}
+          port: ${{ secrets.VPS_PORT || 22 }}
+          envs: VPS_APP_DIR,GHCR_USERNAME,GHCR_TOKEN,DEPLOY_IMAGE
+          script: |
+            set -euo pipefail
+            cd "${VPS_APP_DIR}"
+
+            if [ ! -f .env ]; then
+              echo "ERROR: Không tìm thấy file ${VPS_APP_DIR}/.env trên VPS. Hãy tạo từ .env.example trước khi deploy."
+              exit 1
+            fi
+
+            if [ -n "${GHCR_TOKEN:-}" ]; then
+              echo "${GHCR_TOKEN}" | docker login ghcr.io -u "${GHCR_USERNAME}" --password-stdin
+            fi
+
+            echo "Deploying image: ${DEPLOY_IMAGE}"
+            export BACKEND_IMAGE="${DEPLOY_IMAGE}"
+
+            docker compose pull backend
+            docker compose up -d --no-build --remove-orphans
+
+            # Kiểm tra trạng thái container và health check qua Nginx
+            docker compose ps
+
+            NGINX_PORT=$(grep -E '^NGINX_HTTP_PORT=' .env | cut -d'=' -f2- | tr -d '"' | tr -d "'" || true)
+            NGINX_PORT="${NGINX_PORT:-80}"
+
+            curl -fsS "http://127.0.0.1:${NGINX_PORT}/nginx-health" > /dev/null
+            curl -fsS "http://127.0.0.1:${NGINX_PORT}/api/v1" > /dev/null
+            echo "Health check passed!"
+
+            # Xóa toàn bộ image sha cũ không còn container nào dùng (rất quan trọng với VPS 10GB disk)
+            docker image prune -af
+            df -h /

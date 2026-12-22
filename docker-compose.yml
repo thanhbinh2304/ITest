@@ -1,36 +1,206 @@
-version: '3.8'
+x-logging: &default-logging
+  driver: "json-file"
+  options:
+    max-size: "10m"
+    max-file: "3"
 
 services:
+  # ================================
+  # Redis (Cache, BullMQ, SSE/Drafts)
+  # Tối ưu cho VPS 2GB RAM / 10GB Disk:
+  # - Giới hạn 192MB (noeviction để không mất job BullMQ)
+  # - Tắt RDB snapshot (--save "") tránh fork() nhân đôi RAM gây OOM
+  # - Giới hạn AOF rewrite để tránh đầy ổ 10GB
+  # ================================
+  redis:
+    image: redis:7-alpine
+    container_name: itest_redis
+    restart: unless-stopped
+    logging: *default-logging
+    ports:
+      - "127.0.0.1:6379:6379"
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-}
+    volumes:
+      - redis_data:/data
+    command: >
+      sh -c 'set -- --save "" --appendonly yes --maxmemory 192mb --maxmemory-policy noeviction --auto-aof-rewrite-percentage 100 --auto-aof-rewrite-min-size 32mb --aof-rewrite-incremental-fsync yes --notify-keyspace-events Ex;
+      if [ -n "$$REDIS_PASSWORD" ]; then
+        set -- "$$@" --requirepass "$$REDIS_PASSWORD";
+      fi;
+      exec redis-server "$$@"'
+    deploy:
+      resources:
+        limits:
+          cpus: "0.40"
+          memory: 256M
+        reservations:
+          memory: 64M
+    healthcheck:
+      test: ["CMD-SHELL", "if [ -n \"$$REDIS_PASSWORD\" ]; then redis-cli -a \"$$REDIS_PASSWORD\" --no-auth-warning ping; else redis-cli ping; fi | grep -q PONG"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    networks:
+      - itest_network
+
+  # ================================
+  # Backend (NestJS API + BullMQ Workers)
+  # - Container limit: 960MB | V8 heap limit: 700MB
+  #   (chừa ~260MB cho native/off-heap/Prisma để GC chạy trước khi bị OOM kill)
+  # ================================
   backend:
+    image: ${BACKEND_IMAGE:-ghcr.io/thanhbinh2304/itest:latest}
     build:
       context: .
       dockerfile: Dockerfile
     container_name: itest_backend
-    ports:
-      - "3000:3000"
+    restart: unless-stopped
+    logging: *default-logging
     env_file:
       - .env
-    depends_on:
-      - redis
-    networks:
-      - itest_network
-    # Restart policy
-    restart: unless-stopped
-
-  redis:
-    image: redis:alpine
-    container_name: itest_redis
-    ports:
-      - "127.0.0.1:6379:6379"
+    environment:
+      PORT: ${PORT:-3000}
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      NODE_OPTIONS: "--max-old-space-size=700"
+    expose:
+      - "3000"
     volumes:
-      - redis_data:/data
-    command: redis-server --appendonly yes
+      - backend_logs:/app/logs
+    deploy:
+      resources:
+        limits:
+          cpus: "1.50"
+          memory: 960M
+        reservations:
+          memory: 256M
+    depends_on:
+      redis:
+        condition: service_healthy
+      # Bật khi chuyển DB sang container PostgreSQL nội bộ:
+      # db:
+      #   condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/v1').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 20s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
     networks:
       - itest_network
+
+  # ================================
+  # Nginx (Reverse Proxy - HTTP 80)
+  # ================================
+  nginx:
+    image: nginx:1.27-alpine
+    container_name: itest_nginx
     restart: unless-stopped
+    logging: *default-logging
+    ports:
+      - "${NGINX_HTTP_PORT:-80}:80"
+      # Bật khi cấu hình SSL/HTTPS:
+      # - "${NGINX_HTTPS_PORT:-443}:443"
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./nginx/conf.d:/etc/nginx/conf.d:ro
+      # Bật khi cấu hình SSL/Certbot:
+      # - ./nginx/certbot/conf:/etc/letsencrypt:ro
+      # - ./nginx/certbot/www:/var/www/certbot:ro
+    deploy:
+      resources:
+        limits:
+          cpus: "0.30"
+          memory: 128M
+        reservations:
+          memory: 32M
+    depends_on:
+      backend:
+        condition: service_healthy
+      # Bật khi tích hợp Frontend:
+      # frontend:
+      #   condition: service_started
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1/nginx-health || exit 1"]
+      interval: 20s
+      timeout: 5s
+      retries: 3
+    networks:
+      - itest_network
+
+  # ================================
+  # [CHẠY SAU] Frontend
+  # Gợi ý cho VPS 2GB RAM:
+  # - Nếu là React/Vite build tĩnh -> serve trực tiếp qua Nginx (tốn ~0MB RAM)
+  # - Nếu là Next.js SSR -> giới hạn memory 256M và hạ backend xuống 768M (heap 550MB)
+  # ================================
+  # frontend:
+  #   image: ${FRONTEND_IMAGE:-ghcr.io/thanhbinh2304/itest-fe:latest}
+  #   container_name: itest_frontend
+  #   restart: unless-stopped
+  #   logging: *default-logging
+  #   env_file:
+  #     - .env.fe
+  #   environment:
+  #     NODE_OPTIONS: "--max-old-space-size=200"
+  #   expose:
+  #     - "3001"
+  #   deploy:
+  #     resources:
+  #       limits:
+  #         cpus: "0.50"
+  #         memory: 256M
+  #   networks:
+  #     - itest_network
+
+  # ================================
+  # [CHẠY SAU] Database (PostgreSQL)
+  # Lưu ý: Trên VPS 2GB RAM / 10GB Disk nên ưu tiên DB ngoài (Supabase/Neon)
+  # Nếu bắt buộc chạy chung VPS thì dùng các tham số tối ưu bộ nhớ bên dưới:
+  # ================================
+  # db:
+  #   image: postgres:16-alpine
+  #   container_name: itest_db
+  #   restart: unless-stopped
+  #   logging: *default-logging
+  #   environment:
+  #     POSTGRES_USER: ${POSTGRES_USER:-itest}
+  #     POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-changeme}
+  #     POSTGRES_DB: ${POSTGRES_DB:-itest}
+  #   command:
+  #     - "postgres"
+  #     - "-c"
+  #     - "shared_buffers=128MB"
+  #     - "-c"
+  #     - "effective_cache_size=256MB"
+  #     - "-c"
+  #     - "work_mem=4MB"
+  #     - "-c"
+  #     - "maintenance_work_mem=32MB"
+  #     - "-c"
+  #     - "max_connections=30"
+  #   ports:
+  #     - "127.0.0.1:5432:5432"
+  #   volumes:
+  #     - postgres_data:/var/lib/postgresql/data
+  #   deploy:
+  #     resources:
+  #       limits:
+  #         cpus: "0.70"
+  #         memory: 384M
+  #   healthcheck:
+  #     test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-itest} -d ${POSTGRES_DB:-itest}"]
+  #     interval: 15s
+  #     timeout: 5s
+  #     retries: 5
+  #   networks:
+  #     - itest_network
 
 volumes:
   redis_data:
+  backend_logs:
+  # postgres_data:
 
 networks:
   itest_network:
