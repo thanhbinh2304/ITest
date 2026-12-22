@@ -26,36 +26,36 @@ jobs:
     env:
       PORT: "3000"
       APP_NAME: "ITEST"
-      PROJECT_STAGE: ${{ secrets.PROJECT_STAGE }}
-      DIRECT_URL: ${{ secrets.DIRECT_URL }}
-      DATABASE_URL: ${{ secrets.DATABASE_URL }}
-      LOGTAIL_TOKEN: ${{ secrets.LOGTAIL_TOKEN }}
-      LOGTAIL_ENDPOINT: ${{ secrets.LOGTAIL_ENDPOINT }}
+      PROJECT_STAGE: ${{ secrets.PROJECT_STAGE || 'test' }}
+      DIRECT_URL: ${{ secrets.DIRECT_URL || 'postgresql://ci:ci@localhost:5432/itest_ci' }}
+      DATABASE_URL: ${{ secrets.DATABASE_URL || 'postgresql://ci:ci@localhost:5432/itest_ci' }}
+      LOGTAIL_TOKEN: ${{ secrets.LOGTAIL_TOKEN || 'ci_dummy_logtail_token' }}
+      LOGTAIL_ENDPOINT: ${{ secrets.LOGTAIL_ENDPOINT || 'https://in.logs.betterstack.com' }}
       LOGTAIL_LEVEL: "warn"
       LOG_FILE_PATH: "logs/app.log"
       RETENTION_DATE: 2
-      GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
-      GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
-      GOOGLE_CALLBACK_URL: ${{ secrets.GOOGLE_CALLBACK_URL }}
-      JWT_ACCESS_TOKEN_SECRET: ${{ secrets.JWT_ACCESS_TOKEN_SECRET }}
+      GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET || 'ci_dummy_google_secret' }}
+      GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID || 'ci_dummy_google_id' }}
+      GOOGLE_CALLBACK_URL: ${{ secrets.GOOGLE_CALLBACK_URL || 'http://localhost:3000/api/v1/auth/google/callback' }}
+      JWT_ACCESS_TOKEN_SECRET: ${{ secrets.JWT_ACCESS_TOKEN_SECRET || 'ci_dummy_jwt_access_secret_at_least_32_chars' }}
       JWT_ACCESS_TOKEN_EXPIRE: "100m"
       JWT_REFRESH_TOKEN_EXPIRE: "6d"
-      JWT_REFRESH_TOKEN_SECRET: ${{ secrets.JWT_REFRESH_TOKEN_SECRET }}
-      JWT_RESET_PASSWORD_SECRET: ${{ secrets.JWT_RESET_PASSWORD_SECRET }}
+      JWT_REFRESH_TOKEN_SECRET: ${{ secrets.JWT_REFRESH_TOKEN_SECRET || 'ci_dummy_jwt_refresh_secret_at_least_32_chars' }}
+      JWT_RESET_PASSWORD_SECRET: ${{ secrets.JWT_RESET_PASSWORD_SECRET || 'ci_dummy_jwt_reset_secret_at_least_32_chars' }}
       ALLOWED_EMAIL_DOMAINS: "hvnh.edu.vn"
-      SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
-      SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+      SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY || 'ci_dummy_supabase_key' }}
+      SUPABASE_URL: ${{ secrets.SUPABASE_URL || 'https://ci-dummy.supabase.co' }}
       SUPABASE_STORAGE_BUCKET_EXAM: "exams"
       SUPABASE_SIGNED_URL_EXPIRES_IN: 3600
-      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-      CLOUDINARY_CLOUD_NAME: ${{ secrets.CLOUDINARY_CLOUD_NAME }}
-      CLOUDINARY_API_KEY: ${{ secrets.CLOUDINARY_API_KEY }}
-      CLOUDINARY_API_SECRET: ${{ secrets.CLOUDINARY_API_SECRET }}
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY || 'ci_dummy_gemini_key' }}
+      CLOUDINARY_CLOUD_NAME: ${{ secrets.CLOUDINARY_CLOUD_NAME || 'ci_dummy_cloud' }}
+      CLOUDINARY_API_KEY: ${{ secrets.CLOUDINARY_API_KEY || 'ci_dummy_key' }}
+      CLOUDINARY_API_SECRET: ${{ secrets.CLOUDINARY_API_SECRET || 'ci_dummy_secret' }}
       MAIN_FOLDER_UPLOAD_CLOUDINARY: "itest_uploads"
-      REDIS_HOST: ${{ secrets.REDIS_HOST }}
-      REDIS_PORT: ${{ secrets.REDIS_PORT }}
-      REDIS_PASSWORD: ${{ secrets.REDIS_PASSWORD }}
-      QUEUE_CONCURRENCY: "50"
+      REDIS_HOST: ${{ secrets.REDIS_HOST || '127.0.0.1' }}
+      REDIS_PORT: ${{ secrets.REDIS_PORT || '6379' }}
+      REDIS_PASSWORD: ${{ secrets.REDIS_PASSWORD || 'ci_dummy_redis_password' }}
+      QUEUE_CONCURRENCY: "10"
       QUEUE_LOCK_DURATION_MS: "60000"
       QUEUE_DEFAULT_ATTEMPTS: "3"
       QUEUE_BACKOFF_MS: "5000"
