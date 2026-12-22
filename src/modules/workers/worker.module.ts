@@ -6,6 +6,8 @@ import { FraudDetailModule } from 'modules/fraud-detail/fraud-detail.module';
 import { ProfileModule } from 'modules/profile/profile.module';
 import { QueueModule } from 'modules/queue/queue.module';
 
+import { FaceVerificationProcessor } from './face-verification.processor';
+
 @Module({
   imports: [
     QueueModule,
@@ -15,6 +17,7 @@ import { QueueModule } from 'modules/queue/queue.module';
     FraudDetailModule,
     ExamAttemptModule
   ],
-  providers: []
+  // Đăng ký worker; trước đây providers rỗng nên job xác thực khuôn mặt không bao giờ được xử lý
+  providers: [FaceVerificationProcessor]
 })
 export class WorkerModule {}

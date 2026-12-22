@@ -1,6 +1,7 @@
 import { ApiProperty } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import {
+  ArrayNotEmpty,
   IsNotEmpty,
   IsString,
   IsObject,
@@ -73,7 +74,7 @@ export class CreateExamDto {
   examSetId: string;
 
   @IsArray()
-  @IsNotEmpty()
+  @ArrayNotEmpty()
   @IsString({ each: true })
   @IsNotEmpty({ each: true })
   examCodes: string[];

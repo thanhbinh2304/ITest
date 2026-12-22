@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { PrismaService } from 'modules/prisma/prisma.service';
-import { ExamSet, ExamSetStatus, Prisma } from 'generated/prisma/client';
+import { ExamSet, Prisma } from 'generated/prisma/client';
 
 import { CreateExamSetDto, UpdateExamSetDto } from '../dtos';
 import { ExamSetSearchDto } from '../dtos/exam-set-search.dto';
@@ -28,7 +28,7 @@ type ExamSetWithCourse = Prisma.ExamSetGetPayload<{
 export class ExamSetRepository {
   constructor(private readonly prisma: PrismaService) {}
 
-  async create(data: CreateExamSetDto & { status: ExamSetStatus }, createdBy: string): Promise<ExamSet> {
+  async create(data: CreateExamSetDto, createdBy: string): Promise<ExamSet> {
     return await this.prisma.examSet.create({ data: { ...data, createdBy } });
   }
 
@@ -72,6 +72,7 @@ export class ExamSetRepository {
     const { search } = query;
 
     return {
+      deletedAt: null, // bộ đề đã xóa mềm không hiện trong danh sách
       ...(search && {
         OR: [{ name: { contains: search, mode: 'insensitive' } }]
       })

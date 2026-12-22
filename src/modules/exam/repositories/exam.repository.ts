@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { PrismaService } from 'modules/prisma/prisma.service';
 import { Exam, Prisma } from 'generated/prisma/client';
+import { ExamStatus } from 'generated/prisma/enums';
 
 import { ExamSearchDto } from '../dtos';
 
@@ -41,6 +42,7 @@ export class ExamRepository {
         examId: true,
         title: true,
         examSetId: true,
+        examCodes: true,
         parts: {
           orderBy: { partIndex: 'asc' },
           select: {
@@ -54,6 +56,7 @@ export class ExamRepository {
                 groupId: true,
                 groupIndex: true,
                 instruction: true,
+                mediaUrls: true,
                 questions: {
                   orderBy: { questionNumber: 'asc' },
                   select: {
@@ -77,7 +80,8 @@ export class ExamRepository {
   ): Promise<Omit<Exam, 'createdAt' | 'updatedAt' | 'deletedAt' | 'createdBy' | 'examCodes'>[]> {
     return await this.prisma.exam.findMany({
       where: {
-        examSetId
+        examSetId,
+        status: ExamStatus.ACCEPTED // chỉ đề đã duyệt mới được đưa vào ca thi
       },
       select: {
         status: true,
@@ -101,7 +105,8 @@ export class ExamRepository {
       where: {
         examSetId: {
           in: examSetIds
-        }
+        },
+        status: ExamStatus.ACCEPTED // chỉ đề đã duyệt mới được đưa vào ca thi
       },
       select: {
         status: true,

@@ -63,6 +63,11 @@ export class RedisService {
    * @param key Redis key
    * @returns Promise<string | null>
    */
+  /** Đặt khóa nếu chưa tồn tại (SET NX EX); trả true nếu lấy được khóa. */
+  async setIfAbsent(key: string, value: string, ttlSeconds: number): Promise<boolean> {
+    return (await this.redisClient.set(key, value, 'EX', ttlSeconds, 'NX')) === 'OK';
+  }
+
   async get(key: string): Promise<string | null> {
     return this.redisClient.get(key);
   }

@@ -21,6 +21,16 @@ export class ExamShuffleHelper {
   }
 
   /**
+   * Đề của một mã cụ thể, khớp với generateExamVariants: mã đầu tiên giữ thứ tự gốc,
+   * các mã khác đảo theo seed = mã đề. Dùng khi vào lại / tải lại trang.
+   */
+  static variantFor(parts: any[], examCodes: string[] | undefined, examCode: string): any[] {
+    const cloned = this.cloneParts(parts);
+    if (Array.isArray(examCodes) && examCodes[0] === examCode) return cloned;
+    return this.shuffleExam(cloned, examCode);
+  }
+
+  /**
    * Shuffle in-place theo seed (dùng cho getExamContent — 1 mã cụ thể)
    */
   static shuffleExam(parts: any[], seed: string): any[] {

@@ -19,7 +19,8 @@ export function FileUploadInterceptor(options: FileUploadOptions = {}) {
   return UseInterceptors(
     FileInterceptor(fieldName, {
       limits: {
-        fileSize: maxSizeKB * 1024
+        // +1 byte: Multer coi tệp chạm đúng giới hạn là bị cắt; tệp đúng bằng giới hạn vẫn hợp lệ
+        fileSize: maxSizeKB * 1024 + 1
       },
       fileFilter: (req, file, cb) => {
         const isAllowed = allowedMimeTypes.includes(file.mimetype);

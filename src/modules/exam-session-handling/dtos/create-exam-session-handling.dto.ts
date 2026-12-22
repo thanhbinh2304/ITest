@@ -1,5 +1,6 @@
 import { ApiProperty } from '@nestjs/swagger';
 import { ProctoringHandleType } from 'generated/prisma/enums';
+import { Transform } from 'class-transformer';
 import { IsEnum, IsNotEmpty, IsString, IsUUID } from 'class-validator';
 
 export class CreateExamSessionHandlingDto {
@@ -23,6 +24,7 @@ export class CreateExamSessionHandlingDto {
     description: 'Handling reason',
     example: 'Candidate changed device during the session.'
   })
+  @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
   @IsString()
   @IsNotEmpty()
   reason: string;

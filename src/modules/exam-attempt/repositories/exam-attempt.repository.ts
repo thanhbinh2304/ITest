@@ -106,7 +106,9 @@ export class ExamAttemptRepository {
       include: {
         examSession: {
           select: {
-            status: true
+            status: true,
+            duration: true,
+            date: true
           }
         }
       }
@@ -248,7 +250,7 @@ export class ExamAttemptRepository {
         ea.consumed_time AS "consumedTime",
         er.candidate_number AS "candidateNumber",
         s.student_code AS "studentCode",
-        p.full_name AS "fullName"
+        COALESCE(er.full_name, p.full_name) AS "fullName"
       FROM exam_attempts ea
       JOIN students s ON s.student_id = ea.student_id
       JOIN accounts a ON a.account_id = s.account_id

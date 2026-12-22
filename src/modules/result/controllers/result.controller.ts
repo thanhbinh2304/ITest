@@ -1,5 +1,6 @@
+import { UserRole } from 'common/enums';
 import { Controller, Get, Param, Query } from '@nestjs/common';
-import { ResponseMessage, User } from 'common/decorators';
+import { ResponseMessage, User, Roles } from 'common/decorators';
 import { SwaggerDoc } from 'common/swagger';
 import { ApiBearerAuth, ApiParam, ApiQuery } from '@nestjs/swagger';
 import { IAccountRequest } from 'shared/interfaces';
@@ -12,6 +13,7 @@ import { ResultSearchDto } from '../dtos';
 export class ResultController {
   constructor(private readonly resultService: ResultService) {}
 
+  @Roles(UserRole.STUDENT)
   @Get('me')
   @SwaggerDoc({
     summary: 'Get results by current student',
@@ -26,6 +28,7 @@ export class ResultController {
     return this.resultService.getResultsByStudentId(studentId!);
   }
 
+  @Roles(UserRole.ADMIN, UserRole.TEACHER)
   @Get('search')
   @SwaggerDoc({
     summary: 'Search results with pagination',
@@ -65,6 +68,7 @@ export class ResultController {
     return this.resultService.getResultById(resultId);
   }
 
+  @Roles(UserRole.ADMIN, UserRole.TEACHER)
   @Get(':resultId/essay-answers/grading')
   @SwaggerDoc({
     summary: 'Get student essay answers for grading by result id',

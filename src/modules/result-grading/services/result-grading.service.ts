@@ -266,8 +266,23 @@ export class ResultGradingService {
       let updatedResult: { resultId: string; status: ResultStatus; scoreDetail: unknown } | null = null;
 
       if (grading.role !== ResultGradingRole.REVIEWER) {
+        // Giữ phần chấm tự động (trắc nghiệm) và cộng điểm tự luận vào tổng, không ghi đè mất điểm trắc nghiệm
+        const current = await tx.result.findUnique({
+          where: { resultId: grading.resultId },
+          select: { scoreDetail: true }
+        });
+        const auto = (
+          current?.scoreDetail && typeof current.scoreDetail === 'object' && !Array.isArray(current.scoreDetail)
+            ? current.scoreDetail
+            : {}
+        ) as Record<string, unknown>;
+        const objectiveScore = Number(auto.objectiveScore ?? auto.totalScore ?? 0) || 0;
         const resultScoreDetail: Prisma.InputJsonValue = {
-          totalScore: dto.totalScore,
+          ...(auto as Prisma.JsonObject),
+          objectiveScore,
+          essayScore: dto.totalScore,
+          totalScore: Number((objectiveScore + dto.totalScore).toFixed(2)),
+          correctCount: (auto.correctCount ?? auto.totalCorrect ?? 0) as number,
           essayScores: normalizedScoreDetail,
           reviewerComment: dto.comment ?? null,
           publishedAt: now.toISOString()

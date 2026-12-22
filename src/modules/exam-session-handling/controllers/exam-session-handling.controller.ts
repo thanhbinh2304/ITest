@@ -1,10 +1,10 @@
-import { Body, Controller, Get, Param, Post, Query } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Get, Param, ParseUUIDPipe, Post, Query } from '@nestjs/common';
 import { ApiBearerAuth, ApiQuery } from '@nestjs/swagger';
-import { SortOrder } from 'common/enums';
+import { SortOrder, UserRole } from 'common/enums';
 import { ProctoringHandleType } from 'generated/prisma/enums';
 import { SwaggerDoc } from 'common/swagger';
 import { IAccountRequest } from 'shared/interfaces';
-import { ResponseMessage, User } from 'common/decorators';
+import { ResponseMessage, User, Roles } from 'common/decorators';
 
 import { CreateExamSessionHandlingDto, ExamSessionHandlingSearchDto } from '../dtos';
 import { ExamSessionHandlingService } from '../services/exam-session-handling.service';
@@ -19,11 +19,16 @@ export class ExamSessionHandlingController {
     bodyType: CreateExamSessionHandlingDto,
     status: 201
   })
+  @Roles(UserRole.TEACHER)
   @Post(':examAttemptId')
   @ResponseMessage('Tạo xử lý ca thi thành công')
   async create(
     @Body() dto: CreateExamSessionHandlingDto,
-    @Param('examAttemptId') examAttemptId: string,
+    @Param(
+      'examAttemptId',
+      new ParseUUIDPipe({ exceptionFactory: () => new BadRequestException('Mã lượt làm bài không hợp lệ') })
+    )
+    examAttemptId: string,
     @User() account: IAccountRequest
   ) {
     return this.examSessionHandlingService.create(examAttemptId, dto, account.accountId);
@@ -45,6 +50,7 @@ export class ExamSessionHandlingController {
     description: 'Sort order by createdAt (desc or asc). Also accepts legacy values: 0 = desc, 1 = asc.',
     example: SortOrder.DESC
   })
+  @Roles(UserRole.ADMIN, UserRole.TEACHER)
   @Get('')
   @ResponseMessage('Lấy danh sách xử lý ca thi thành công')
   async findAll(@Query() query: ExamSessionHandlingSearchDto) {

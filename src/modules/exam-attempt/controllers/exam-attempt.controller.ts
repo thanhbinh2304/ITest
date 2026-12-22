@@ -1,5 +1,6 @@
+import { UserRole } from 'common/enums';
 import { Body, Controller, Get, HttpCode, Param, Patch, Post, Query, Req, UploadedFile } from '@nestjs/common';
-import { ResponseMessage, User } from 'common/decorators';
+import { ResponseMessage, User, Roles } from 'common/decorators';
 import { ApiBearerAuth, ApiBody, ApiConsumes, ApiQuery } from '@nestjs/swagger';
 import { SwaggerDoc } from 'common/swagger';
 import { IAccountRequest } from 'shared/interfaces';
@@ -34,13 +35,15 @@ export class ExamAttemptController {
   @ApiQuery({ name: 'limit', required: false, type: Number, example: 10 })
   @ApiQuery({ name: 'status', required: false, enum: ExamAttemptStatus })
   @ApiQuery({ name: 'fraudLevel', required: false, enum: FraudLevel })
+  @Roles(UserRole.ADMIN, UserRole.TEACHER)
   @Get('exam-sessions/:examSessionId')
   @ResponseMessage('Lấy danh sách lượt thi theo ca thi thành công')
   async findManyByExamSessionId(
     @Param('examSessionId') examSessionId: string,
-    @Query() query: ExamAttemptBySessionSearchDto
+    @Query() query: ExamAttemptBySessionSearchDto,
+    @User() account: IAccountRequest
   ) {
-    return this.examAttemptService.findManyByExamSessionId(examSessionId, query);
+    return this.examAttemptService.findManyByExamSessionId(examSessionId, query, account);
   }
 
   @SwaggerDoc({
@@ -48,12 +51,19 @@ export class ExamAttemptController {
     bodyType: SaveStudentAnswerDto,
     status: 200
   })
+  @Roles(UserRole.ADMIN, UserRole.TEACHER)
   @Post('save-answers/:examSessionId')
   @ResponseMessage('Lưu thành công')
-  async save(@Param('examSessionId') examSessionId: string, @Body() dto: SaveStudentAnswerDto) {
+  async save(
+    @Param('examSessionId') examSessionId: string,
+    @Body() dto: SaveStudentAnswerDto,
+    @User() account: IAccountRequest
+  ) {
+    await this.examAttemptService.assertCanSupervise(examSessionId, account);
     return this.examAttemptService.manualSaveStudentAnswers(examSessionId, dto);
   }
 
+  @Roles(UserRole.STUDENT)
   @Get(':exam-sessions/:examSessionId/me')
   @ResponseMessage('Lấy ra thông tin thành công')
   async getAttemptByExamSessionIdAndStudentId(
@@ -66,13 +76,16 @@ export class ExamAttemptController {
     summary: 'Set Exam-Attempt Pause State',
     bodyType: SetPauseStateDto
   })
+  @Roles(UserRole.ADMIN, UserRole.TEACHER)
   @Patch(':examSessionId/:studentId/pause-state')
   @ResponseMessage('Thay đổi trạng thái thành công')
   async setPauseState(
     @Param('examSessionId') examSessionId: string,
     @Param('studentId') studentId: string,
-    @Body() dto: SetPauseStateDto
+    @Body() dto: SetPauseStateDto,
+    @User() account: IAccountRequest
   ) {
+    await this.examAttemptService.assertCanSupervise(examSessionId, account);
     return this.examAttemptService.setPauseState(examSessionId, studentId, dto.isPaused);
   }
 
@@ -80,9 +93,15 @@ export class ExamAttemptController {
     summary: 'Force submit  exam attempts',
     bodyType: ForceSubmitSelectedDto
   })
+  @Roles(UserRole.ADMIN, UserRole.TEACHER)
   @Post(':examSessionId/force-submit/selected')
   @ResponseMessage('Thu bài thành công')
-  async forceSubmitSelected(@Param('examSessionId') examSessionId: string, @Body() dto: ForceSubmitSelectedDto) {
+  async forceSubmitSelected(
+    @Param('examSessionId') examSessionId: string,
+    @Body() dto: ForceSubmitSelectedDto,
+    @User() account: IAccountRequest
+  ) {
+    await this.examAttemptService.assertCanSupervise(examSessionId, account);
     return this.examAttemptService.forceSubmitExamAttempts(examSessionId, dto);
   }
 
@@ -91,6 +110,7 @@ export class ExamAttemptController {
     bodyType: SaveDraftDto,
     status: 201
   })
+  @Roles(UserRole.STUDENT)
   @Post('draft')
   async saveDraft(@Body() dto: SaveDraftDto, @User() account: IAccountRequest) {
     return this.examAttemptService.saveDraft(dto.examSessionId, account.numberCode!, dto.changes);
@@ -101,6 +121,7 @@ export class ExamAttemptController {
     bodyType: SubmitExamDto,
     status: 200
   })
+  @Roles(UserRole.STUDENT)
   @Post(':examSessionId/submit')
   @ResponseMessage('Nộp bài thành công')
   async submitExam(
@@ -116,9 +137,11 @@ export class ExamAttemptController {
     bodyType: EnableRetakePermissionDto,
     status: 200
   })
+  @Roles(UserRole.ADMIN, UserRole.TEACHER)
   @Patch('retake-permission')
   @ResponseMessage('Cấp quyền thi lại thành công')
-  async enableRetakePermission(@Body() dto: EnableRetakePermissionDto) {
+  async enableRetakePermission(@Body() dto: EnableRetakePermissionDto, @User() account: IAccountRequest) {
+    await this.examAttemptService.assertCanSupervise(dto.examSessionId, account);
     return this.examAttemptService.enableRetakePermission(dto);
   }
 
@@ -127,15 +150,31 @@ export class ExamAttemptController {
     bodyType: ReportFraudDto,
     status: 200
   })
+  @Roles(UserRole.STUDENT)
   @Post(':examAttemptId/frauds')
   @ResponseMessage('Ghi nhận gian lận thành công')
-  async reportFraud(@Param('examAttemptId') examAttemptId: string, @Body() dto: ReportFraudDto) {
-    return this.examAttemptService.reportFraud(examAttemptId, dto.fraudType);
+  async reportFraud(
+    @Param('examAttemptId') examAttemptId: string,
+    @Body() dto: ReportFraudDto,
+    @User() account: IAccountRequest
+  ) {
+    await this.examAttemptService.assertAttemptOwner(examAttemptId, account.numberCode);
+    return this.examAttemptService.reportFraud(
+      examAttemptId,
+      dto.fraudType,
+      dto.occurredAt ? new Date(dto.occurredAt) : undefined
+    );
   }
 
+  @Roles(UserRole.STUDENT)
   @Post(':examAttemptId/heartbeat')
   @HttpCode(200)
-  async heartbeat(@Param('examAttemptId') examAttemptId: string, @Req() req: Request) {
+  async heartbeat(
+    @Param('examAttemptId') examAttemptId: string,
+    @Req() req: Request,
+    @User() account: IAccountRequest
+  ) {
+    await this.examAttemptService.assertAttemptOwner(examAttemptId, account.numberCode);
     return this.examAttemptService.heartbeat(examAttemptId, req);
   }
 
@@ -178,6 +217,7 @@ export class ExamAttemptController {
     }
   })
   @ImageUploadInterceptor('face')
+  @Roles(UserRole.STUDENT)
   @Post('exam-sessions/verify-face')
   @ResponseMessage('Xác thực khuôn mặt thành công')
   async verifyFacePeriodically(
@@ -185,6 +225,7 @@ export class ExamAttemptController {
     @User() account: IAccountRequest,
     @UploadedFile() file: Express.Multer.File
   ) {
+    await this.examAttemptService.assertAttemptOwner(dto.examAttemptId, account.numberCode);
     return this.examAttemptService.verifyFacePeriodically(
       file,
       { accountId: account.accountId, numberCode: account.numberCode! },

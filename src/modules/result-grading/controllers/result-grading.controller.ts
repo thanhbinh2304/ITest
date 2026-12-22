@@ -1,10 +1,10 @@
 import { Body, Controller, Get, Param, Patch, Post, Query } from '@nestjs/common';
 import { ApiBearerAuth, ApiOkResponse, ApiQuery } from '@nestjs/swagger';
-import { ResponseMessage, User } from 'common/decorators';
+import { ResponseMessage, User, Roles } from 'common/decorators';
 import { IAccountRequest } from 'shared/interfaces';
 import { SwaggerDoc } from 'common/swagger';
 import { GradingStatus } from 'generated/prisma/enums';
-import { SortOrder } from 'common/enums';
+import { SortOrder, UserRole } from 'common/enums';
 
 import { ResultGradingService } from '../services/result-grading.service';
 import { AssignGradersDto, GradeEssayDto, ReassignGraderDto, ResultGradingSearchDto, StartGradingDto } from '../dtos';
@@ -19,12 +19,14 @@ export class ResultGradingController {
     description: 'Retrieve result grading records assigned to the authenticated teacher.',
     status: 200
   })
+  @Roles(UserRole.ADMIN, UserRole.TEACHER)
   @Get('me')
   @ResponseMessage('Lấy ra danh sách thành công')
   async getByTeacherId(@User() account: IAccountRequest, @Query() query: ResultGradingSearchDto) {
     return this.resultGradingService.findByTeacherId(account.numberCode!, query);
   }
 
+  @Roles(UserRole.ADMIN, UserRole.TEACHER)
   @Get('')
   @SwaggerDoc({
     summary: 'Get grading list',
@@ -66,6 +68,7 @@ export class ResultGradingController {
     return this.resultGradingService.findAll(query);
   }
 
+  @Roles(UserRole.ADMIN, UserRole.TEACHER)
   @Get('exam-sessions/:examSessionCode/scores')
   @SwaggerDoc({
     summary: 'Get published score list by exam session code',
@@ -81,6 +84,7 @@ export class ResultGradingController {
     return this.resultGradingService.getPublishedScoresByExamSessionCode(examSessionCode, account);
   }
 
+  @Roles(UserRole.ADMIN, UserRole.TEACHER)
   @Post('assign')
   @SwaggerDoc({
     summary: 'Assign graders by exam session',
@@ -94,6 +98,7 @@ export class ResultGradingController {
     return this.resultGradingService.assignGraders(dto);
   }
 
+  @Roles(UserRole.ADMIN, UserRole.TEACHER)
   @Patch('reassign')
   @SwaggerDoc({
     summary: 'Reassign grader by exam session',
@@ -107,6 +112,7 @@ export class ResultGradingController {
     return this.resultGradingService.reassignGrader(dto);
   }
 
+  @Roles(UserRole.ADMIN, UserRole.TEACHER)
   @Patch('essay/start')
   @SwaggerDoc({
     summary: 'Start grading essay',
@@ -120,6 +126,7 @@ export class ResultGradingController {
     return this.resultGradingService.startGrading(dto, account);
   }
 
+  @Roles(UserRole.ADMIN, UserRole.TEACHER)
   @Patch('essay/grade')
   @SwaggerDoc({
     summary: 'Grade essay and publish by role',

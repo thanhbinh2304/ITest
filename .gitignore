@@ -65,3 +65,8 @@ backup.sql
 data_only.sql
 *_backup.sql
 
+
+# local docs (not source)
+*.docx
+ITEST_Test_Cases/
+jira-fake-tickets.csv

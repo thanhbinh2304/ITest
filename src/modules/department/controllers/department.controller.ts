@@ -1,6 +1,7 @@
+import { UserRole } from 'common/enums';
 import { Body, Controller, Post, UseInterceptors } from '@nestjs/common';
 import { ApiBearerAuth } from '@nestjs/swagger';
-import { ResponseMessage } from 'common/decorators';
+import { ResponseMessage, Roles } from 'common/decorators';
 import { SwaggerDoc } from 'common/swagger';
 import { TrimInterceptor } from 'common/interceptors';
 
@@ -17,6 +18,7 @@ export class DepartmentController {
     bodyType: CreateDepartmentDto,
     status: 201
   })
+  @Roles(UserRole.ADMIN)
   @Post('')
   @UseInterceptors(new TrimInterceptor())
   @ResponseMessage('Tạo phòng ban thành công')

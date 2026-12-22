@@ -1,6 +1,7 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { StudentAnswerService } from 'modules/student-answer/services/student-answer.service';
 import { paginate } from 'shared/helpers';
+import { ResultStatus } from 'generated/prisma/enums';
 
 import { ResultSearchDto } from '../dtos';
 import { ResultRepository } from '../repositories/result.repository';
@@ -27,7 +28,8 @@ export class ResultService {
       studentId: result.examAttempt.studentId,
       studentCode: result.examAttempt.student?.studentCode ?? null,
       fullName: result.examAttempt.student?.account?.profile?.fullName ?? null,
-      scoreDetail: result.scoreDetail ?? null,
+      // Kết quả chưa công bố không lộ điểm cho sinh viên
+      scoreDetail: result.status === ResultStatus.PUBLISHED ? (result.scoreDetail ?? null) : null,
       status: result.status
     }));
   }

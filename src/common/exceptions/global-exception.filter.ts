@@ -4,6 +4,7 @@ import { Request, Response } from 'express';
 import { Prisma } from 'generated/prisma/client';
 import { CustomLogger } from 'logger/logger.service';
 import { ApiResponse } from 'shared/interfaces/api-response.interface';
+import { SAFE_MESSAGES } from 'common/constants';
 
 @Catch()
 export class GlobalExceptionFilter implements ExceptionFilter {
@@ -64,6 +65,10 @@ export class GlobalExceptionFilter implements ExceptionFilter {
         details = responseObj.details || null;
       } else {
         messageKey = this.getMessageKeyFromStatus(status);
+      }
+      // Guard từ chối (RolesGuard trả false) → thông báo mặc định tiếng Anh của Nest; dùng thông báo an toàn chung
+      if (status === HttpStatus.FORBIDDEN && messageKey === 'Forbidden resource') {
+        messageKey = SAFE_MESSAGES.ACCESS_DENIED;
       }
     } else if (exception instanceof Error) {
       status = HttpStatus.INTERNAL_SERVER_ERROR;

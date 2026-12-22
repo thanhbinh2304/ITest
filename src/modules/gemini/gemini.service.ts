@@ -46,7 +46,7 @@ export class GeminiService {
   private readonly overlapPages = 1;
   private readonly minPagesToParallelize = 4;
   private readonly maxParallelLimit = 6;
-  private readonly model = 'gemini-2.5-flash-lite';
+  private readonly model = 'gemini-3.5-flash-lite';
 
   constructor(private readonly configService: ConfigService) {
     this.genAI = new GoogleGenAI({
@@ -560,7 +560,12 @@ export class GeminiService {
       let partFallback = 1;
 
       for (const question of questions) {
-        const explicit = this.extractQuestionNumber(question.questionText ?? '');
+        // Ưu tiên số in trong đề (text), rồi tới số model trả về; chỉ khi không có mới tự đếm tiếp
+        const modelNumber =
+          Number.isInteger(question.questionNumber) && (question.questionNumber as number) > 0
+            ? (question.questionNumber as number)
+            : null;
+        const explicit = this.extractQuestionNumber(question.questionText ?? '') ?? modelNumber;
 
         if (explicit !== null) {
           question.questionNumber = explicit;
@@ -583,7 +588,7 @@ export class GeminiService {
   private extractQuestionNumber(text: string): number | null {
     const normalized = text.trim();
     if (!normalized) return null;
-    const marker = /(?:Question|Câu)\s*(\d+)\s*[:.]/i.exec(normalized);
+    const marker = /(?:Question|Câu)\s*(\d+)\s*(?:[:.]|$)/i.exec(normalized);
     if (!marker) return null;
     const value = Number(marker[1]);
     return Number.isFinite(value) && value > 0 ? value : null;

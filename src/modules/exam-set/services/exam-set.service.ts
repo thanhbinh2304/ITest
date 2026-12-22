@@ -1,8 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { RoleService } from 'modules/role/services/role.service';
 import { IAccountRequest } from 'shared/interfaces';
-import { ExamSetStatus } from 'generated/prisma/enums';
-import { AppConfig } from 'common/constants';
 import { paginate } from 'shared/helpers';
 
 import { ExamSetRepository } from '../repositories/exam-set.repository';
@@ -19,9 +17,8 @@ export class ExamSetService {
   ) {}
 
   async create(examSetDto: CreateExamSetDto, accountInfo: Partial<IAccountRequest>) {
-    const status = accountInfo.roleName === AppConfig.ROLE.TEACHER ? ExamSetStatus.PENDING : ExamSetStatus.APPROVED;
-
-    return await this.examSetRepo.create({ ...examSetDto, status }, accountInfo.accountId!);
+    // Bảng exam_sets không còn cột status (ExamSetStatus đã bị bỏ khỏi schema) nên không truyền status khi tạo
+    return await this.examSetRepo.create(examSetDto, accountInfo.accountId!);
   }
 
   async update(examSetId: string, examSetDto: UpdateExamSetDto) {

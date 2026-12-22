@@ -1,7 +1,7 @@
 import { Body, Controller, Get, Post, Query } from '@nestjs/common';
 import { ApiBearerAuth, ApiQuery } from '@nestjs/swagger';
-import { SortOrder } from 'common/enums';
-import { ResponseMessage } from 'common/decorators';
+import { SortOrder, UserRole } from 'common/enums';
+import { ResponseMessage, Roles } from 'common/decorators';
 import { SwaggerDoc } from 'common/swagger';
 
 import { CourseService } from '../services/course.service';
@@ -34,6 +34,7 @@ export class CourseController {
     enum: CourseSortBy,
     description: 'Sort field for courses.'
   })
+  @Roles(UserRole.ADMIN, UserRole.TEACHER)
   @Get()
   @ResponseMessage('Lấy danh sách môn học thành công')
   async findAll(@Query() query: CourseSearchDto) {
@@ -44,6 +45,7 @@ export class CourseController {
     summary: 'Create Course',
     bodyType: CreateCourseDto
   })
+  @Roles(UserRole.ADMIN)
   @Post('')
   async create(@Body() dto: CreateCourseDto) {
     return this.courseService.create(dto);

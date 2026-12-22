@@ -1,3 +1,4 @@
+import { WrapperType } from 'common/types/wrapper.type';
 import { BadRequestException, forwardRef, Inject, Injectable, NotFoundException } from '@nestjs/common';
 import { GeminiService } from 'modules/gemini/gemini.service';
 import { ExamSetService } from 'modules/exam-set/services/exam-set.service';
@@ -18,7 +19,7 @@ export class ExamService {
   constructor(
     private readonly examRepo: ExamRepository,
     @Inject(forwardRef(() => AccountService))
-    private readonly accountService: AccountService,
+    private readonly accountService: WrapperType<AccountService>,
     private readonly geminiService: GeminiService,
     private readonly questionAnswerService: QuestionAnswerService,
     private readonly examSetService: ExamSetService,
@@ -210,7 +211,9 @@ export class ExamService {
           data: {
             partId,
             instruction: group?.groupInstruction ?? '',
-            groupIndex: this.safePositiveInt(idx + 1, idx + 1)
+            groupIndex: this.safePositiveInt(idx + 1, idx + 1),
+            // Media của nhóm (audio/hình) phải được lưu như media của phần
+            mediaUrls: (Array.isArray(group?.mediaPlaceholders) ? group.mediaPlaceholders : []) as string[]
           }
         })
       )
@@ -305,6 +308,31 @@ export class ExamService {
 
   async getExamsByExamSetId(examSetId: string) {
     return await this.examRepo.findByExamSetId(examSetId);
+  }
+
+  /**
+   * Chi tiết đề theo người gọi: sinh viên chỉ xem được đề của lượt làm bài của mình,
+   * theo đúng thứ tự đã đảo của mã đề được giao (giống lúc vào thi).
+   */
+  async getDetailForAccount(examId: string, account: { roleName: string; numberCode?: string }) {
+    if (account.roleName !== AppConfig.ROLE.STUDENT) {
+      return this.getDetailByIdOrThrow(examId);
+    }
+    const attempt = account.numberCode
+      ? await this.prisma.examAttempt.findFirst({
+          where: { examId, studentId: account.numberCode },
+          orderBy: { startTime: 'desc' }
+        })
+      : null;
+    if (!attempt) {
+      throw new NotFoundException(SAFE_MESSAGES.NOT_FOUND);
+    }
+    const exam = await this.getDetailByIdOrThrow(examId);
+    return {
+      ...exam,
+      examCode: attempt.examCode,
+      parts: ExamShuffleHelper.variantFor(exam.parts, exam.examCodes, attempt.examCode)
+    };
   }
 
   async getDetailByIdOrThrow(examId: string) {

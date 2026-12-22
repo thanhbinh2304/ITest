@@ -86,11 +86,27 @@ export class ResultRepository {
 
   async findManyBySearch(query: ResultSearchDto) {
     const { skip, limit, sortOrder } = query;
+    const where = this.buildSearchWhere(query);
 
-    return this.prisma.result.findMany({
-      where: this.buildSearchWhere(query),
-      skip,
-      take: limit,
+    // Sắp xếp theo tổng điểm (trong JSON), điểm trống xếp cuối, cùng điểm thì theo resultId.
+    // ponytail: sắp xếp trong bộ nhớ trên tập (resultId, điểm) đã lọc; chuyển sang SQL nếu bảng kết quả rất lớn.
+    const keys = await this.prisma.result.findMany({ where, select: { resultId: true, scoreDetail: true } });
+    const score = (detail: unknown) => {
+      const value = detail && typeof detail === 'object' ? (detail as { totalScore?: unknown }).totalScore : undefined;
+      return typeof value === 'number' && Number.isFinite(value) ? value : null;
+    };
+    const direction = String(sortOrder).toLowerCase() === 'asc' ? 1 : -1;
+    const pageIds = keys
+      .map((item) => ({ id: item.resultId, s: score(item.scoreDetail) }))
+      .sort((a, b) => {
+        if (a.s === null || b.s === null) return a.s === b.s ? a.id.localeCompare(b.id) : a.s === null ? 1 : -1;
+        return (a.s - b.s) * direction || a.id.localeCompare(b.id);
+      })
+      .slice(skip, skip + limit)
+      .map((item) => item.id);
+
+    const rows = await this.prisma.result.findMany({
+      where: { resultId: { in: pageIds } },
       select: {
         resultId: true,
         scoreDetail: true,
@@ -120,9 +136,9 @@ export class ResultRepository {
             }
           }
         }
-      },
-      orderBy: [{ resultId: 'desc' }]
+      }
     });
+    return pageIds.map((id) => rows.find((row) => row.resultId === id)!).filter(Boolean);
   }
 
   async countBySearch(query: ResultSearchDto): Promise<number> {

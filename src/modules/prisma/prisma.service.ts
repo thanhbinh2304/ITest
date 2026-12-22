@@ -1,16 +1,26 @@
 import { Injectable, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { PrismaPg } from '@prisma/adapter-pg';
+import { Pool } from 'pg';
 import { Prisma } from 'generated/prisma/client';
 import { env } from 'config/env.config';
 import { PrismaClient } from 'generated/prisma/client';
 import { CustomLogger } from 'logger/logger.service';
 
+// Số kết nối DB luôn giữ mở. pg mặc định đóng kết nối rảnh sau 10s, request sau đó phải
+// mở lại kết nối tới Supabase (~500ms). Giữ sẵn WARM_CONNECTIONS kết nối để tránh khoản đó.
+const WARM_CONNECTIONS = 10; // = max mặc định của pg, cả pool luôn sẵn sàng
+
 @Injectable()
 export class PrismaService extends PrismaClient implements OnModuleInit, OnModuleDestroy {
+  private readonly pool: Pool;
+
   constructor(private readonly logger: CustomLogger) {
-    const adapter = new PrismaPg({
-      connectionString: env.DATABASE_URL
+    const pool = new Pool({
+      connectionString: env.DATABASE_URL,
+      min: WARM_CONNECTIONS, // kết nối <= min không bị đóng khi rảnh
+      keepAlive: true // TCP keepalive để kết nối rảnh không bị NAT/proxy cắt ngầm
     });
+    const adapter = new PrismaPg(pool);
 
     super({
       adapter,
@@ -22,6 +32,10 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
       ]
     });
 
+    this.pool = pool;
+    // Kết nối rảnh bị server/pooler đóng thì pg phát 'error' trên pool; không bắt sẽ làm sập process.
+    // pg tự bỏ kết nối hỏng và mở lại khi cần.
+    pool.on('error', (err) => this.logger.warn({ category: 'PG_IDLE_CLIENT_ERROR', message: err.message }));
     this.registerPrismaEvents();
   }
 
@@ -31,6 +45,8 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     try {
       await this.$connect();
       const healthy = await this.isHealthy(); // gọi ở đây
+      // pg không tự tạo sẵn `min` kết nối: mở song song ngay lúc khởi động
+      await Promise.all(Array.from({ length: WARM_CONNECTIONS }, () => this.pool.query('SELECT 1')));
 
       if (!healthy) {
         this.logger.error('DB unreachable on startup');
@@ -50,6 +66,7 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
 
   async onModuleDestroy() {
     await this.$disconnect();
+    await this.pool.end();
     this.logger.log('Database disconnected');
   }
 

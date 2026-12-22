@@ -1,8 +1,8 @@
 import { Body, Controller, Delete, Get, Param, Post, Put, Query, UseInterceptors } from '@nestjs/common';
 import { ApiBearerAuth, ApiQuery } from '@nestjs/swagger';
-import { SortOrder } from 'common/enums';
+import { SortOrder, UserRole } from 'common/enums';
 import { ExamSetSortBy } from 'common/enums/sort-by.enum';
-import { ResponseMessage, User } from 'common/decorators';
+import { ResponseMessage, User, Roles } from 'common/decorators';
 import { IAccountRequest } from 'shared/interfaces';
 import { SwaggerDoc } from 'common/swagger';
 import { TrimInterceptor } from 'common/interceptors';
@@ -37,6 +37,7 @@ export class ExamSetController {
     enum: ExamSetSortBy,
     description: 'Sort field for exam sets.'
   })
+  @Roles(UserRole.ADMIN, UserRole.TEACHER)
   @Get()
   @ResponseMessage('Lấy danh sách bộ đề thành công')
   async findAll(@Query() query: ExamSetSearchDto) {
@@ -47,6 +48,7 @@ export class ExamSetController {
     bodyType: CreateExamSetDto,
     status: 201
   })
+  @Roles(UserRole.ADMIN, UserRole.TEACHER)
   @Post('')
   @UseInterceptors(new TrimInterceptor())
   @ResponseMessage('Tạo bộ đề thành công')
@@ -59,6 +61,7 @@ export class ExamSetController {
     bodyType: UpdateExamSetDto,
     status: 200
   })
+  @Roles(UserRole.ADMIN, UserRole.TEACHER)
   @Put(':examSetId')
   @UseInterceptors(new TrimInterceptor())
   @ResponseMessage('Sửa bộ đề thành công')
@@ -70,6 +73,7 @@ export class ExamSetController {
     summary: 'Delete ExamSet',
     status: 200
   })
+  @Roles(UserRole.ADMIN, UserRole.TEACHER)
   @Delete(':examSetId')
   @ResponseMessage('Xóa thành công')
   async softDelete(@Param('examSetId') examSetId: string) {

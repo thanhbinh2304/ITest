@@ -1,5 +1,8 @@
+import { WrapperType } from 'common/types/wrapper.type';
 import {
   BadRequestException,
+  ConflictException,
+  ForbiddenException,
   forwardRef,
   Inject,
   Injectable,
@@ -47,6 +50,10 @@ import {
   SaveStudentAnswerDto
 } from '../dtos';
 import { FinalizeExamAttemptSubmissionInput, ForceSubmitCandidate } from '../types';
+
+// ponytail: ân hạn cố định 60 giây cho độ trễ mạng; đưa vào cấu hình nếu nghiệp vụ chốt chính sách nộp muộn
+const SUBMIT_GRACE_SECONDS = 60;
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export const MAX_FILE_SIZE_BYTES = 50 * 1024;
 @Injectable()
 export class ExamAttemptService implements OnModuleInit, OnModuleDestroy {
@@ -54,22 +61,23 @@ export class ExamAttemptService implements OnModuleInit, OnModuleDestroy {
 
   constructor(
     private readonly examAttemptRepo: ExamAttemptRepository,
-    @Inject(forwardRef(() => ExamSessionService)) private readonly examSessionService: ExamSessionService,
+    @Inject(forwardRef(() => ExamSessionService)) private readonly examSessionService: WrapperType<ExamSessionService>,
     @Inject(forwardRef(() => ExamService))
-    private readonly examService: ExamService,
+    private readonly examService: WrapperType<ExamService>,
     private readonly profileService: ProfileService,
     private readonly faceVerificationService: FaceVerificationService,
     private readonly fraudDetailService: FraudDetailService,
     private readonly logger: CustomLogger,
     @Inject(forwardRef(() => ExamRegistrationService))
-    private readonly examRegistrationservice: ExamRegistrationService,
+    private readonly examRegistrationservice: WrapperType<ExamRegistrationService>,
     private readonly redisService: RedisService,
     private readonly studentAnswerService: StudentAnswerService,
     private readonly questionAnswerService: QuestionAnswerService,
     private readonly faceVerificationQueue: FaceVerificationProducer,
     private readonly examDraftService: ExamDraftService,
     private readonly prisma: PrismaService,
-    @Inject(forwardRef(() => ExamSessionSseService)) private readonly examSessionSseService: ExamSessionSseService
+    @Inject(forwardRef(() => ExamSessionSseService))
+    private readonly examSessionSseService: WrapperType<ExamSessionSseService>
   ) {
     this.logger.setContext(ExamAttemptService.name);
   }
@@ -123,7 +131,12 @@ export class ExamAttemptService implements OnModuleInit, OnModuleDestroy {
     return await this.examAttemptRepo.findStudentExamIdsByExamSessionId(examSessionId);
   }
 
-  async findManyByExamSessionId(examSessionId: string, query: ExamAttemptBySessionSearchDto) {
+  async findManyByExamSessionId(
+    examSessionId: string,
+    query: ExamAttemptBySessionSearchDto,
+    account?: { accountId: string; roleName: string }
+  ) {
+    if (account) await this.examSessionService.assertCanMonitor(examSessionId, account);
     const [data, total] = await Promise.all([
       this.examAttemptRepo.findManyByExamSessionId(examSessionId, query),
       this.examAttemptRepo.countByExamSessionIdWithFilters(examSessionId, query)
@@ -147,6 +160,16 @@ export class ExamAttemptService implements OnModuleInit, OnModuleDestroy {
   async saveDraft(examSessionId: string, studentId: string, changes: Array<Record<string, unknown>>) {
     // 1) Chỉ cho phép lưu draft khi ca thi đang diễn ra.
     const examSession = await this.getInProgressExamSessionOrThrow(examSessionId);
+
+    // Lượt đã kết thúc (nộp bài / bị đình chỉ / chuyển ca) không được lưu nháp nữa
+    const attempt = await this.examAttemptRepo.findByStudentIdAndExamSessionId(studentId, examSessionId);
+    if (
+      attempt &&
+      attempt.status !== ExamAttemptStatus.IN_PROGRESS &&
+      attempt.status !== ExamAttemptStatus.DISCONNECTED
+    ) {
+      throw new BadRequestException(SAFE_MESSAGES.ACCESS_DENIED);
+    }
 
     // 2) Tính TTL và chuẩn bị key hash draft theo ca thi + thí sinh.
     const ttlSeconds = this.calculateCacheTTL(examSession.date.toISOString(), examSession.duration);
@@ -183,6 +206,17 @@ export class ExamAttemptService implements OnModuleInit, OnModuleDestroy {
       throw new BadRequestException(SAFE_MESSAGES.ACCESS_DENIED);
     }
 
+    // Quá thời gian làm bài (cộng thời gian ân hạn cho trễ mạng) thì từ chối nộp
+    const usedSeconds =
+      (examAttempt.consumedTime ?? 0) +
+      Math.max(
+        0,
+        Math.floor((Date.now() - new Date(examAttempt.lastResumedAt ?? examAttempt.startTime).getTime()) / 1000)
+      );
+    if (usedSeconds > examAttempt.examSession.duration * 60 + SUBMIT_GRACE_SECONDS) {
+      throw new BadRequestException('Đã hết thời gian làm bài, không thể nộp bài');
+    }
+
     // Lấy đáp án chuẩn (questionAnswers) từ cache hoặc DB
     let questionAnswers: any[] = [];
     // Ưu tiên lấy từ cache nếu có, nếu không thì lấy từ DB
@@ -197,8 +231,15 @@ export class ExamAttemptService implements OnModuleInit, OnModuleDestroy {
       }
     }
     if (!questionAnswers.length) {
-      // Cache miss hoặc cache không hợp lệ → fetch DB
+      // Cache miss hoặc cache không hợp lệ → fetch DB rồi nạp lại cache cho các lượt nộp sau
       questionAnswers = await this.questionAnswerService.getAnswersByExamId(examAttempt.examId);
+      const ttlSeconds = this.calculateCacheTTL(
+        examAttempt.examSession.date.toISOString(),
+        examAttempt.examSession.duration
+      );
+      if (questionAnswers.length > 0 && ttlSeconds > 0) {
+        await this.redisService.set(answersKey, questionAnswers, ttlSeconds);
+      }
     }
 
     let score;
@@ -212,6 +253,7 @@ export class ExamAttemptService implements OnModuleInit, OnModuleDestroy {
         questionAnswers
       });
     } catch (error) {
+      if (error instanceof ConflictException) throw error;
       this.logger.error('Failed to finalize exam submission:', error);
       throw new InternalServerErrorException('Hệ thống lỗi khi nộp bài.');
     }
@@ -316,10 +358,14 @@ export class ExamAttemptService implements OnModuleInit, OnModuleDestroy {
   async reportFraud(examAttemptId: string, fraudType: FraudType, occurredAt?: Date) {
     const examAttempt = await this.getInProgressExamAttemptWithStudentOrThrow(examAttemptId);
     const { examSessionId } = examAttempt;
-    const nextWarningCount = examAttempt.warningCount + 1;
-    const nextFraudLevel = this.resolveFraudLevel(nextWarningCount);
 
     const result = await this.prisma.$transaction(async (tx) => {
+      // Khóa dòng lượt làm bài TRƯỚC khi ghi vi phạm (ghi fraud_details giữ khóa khóa ngoại trên dòng cha,
+      // khóa sau sẽ gây deadlock) và đọc lại warning_count để các vi phạm đồng thời không ghi đè nhau
+      const locked = await tx.$queryRaw<Array<{ warning_count: number }>>`
+        SELECT warning_count FROM exam_attempts WHERE exam_attempt_id = ${examAttemptId} FOR UPDATE
+      `;
+
       const fraudDetail = await tx.fraudDetail.create({
         data: {
           examAttemptId,
@@ -328,9 +374,10 @@ export class ExamAttemptService implements OnModuleInit, OnModuleDestroy {
         }
       });
 
+      const nextWarningCount = (locked?.[0]?.warning_count ?? examAttempt.warningCount) + 1;
       const updateData: any = {
         warningCount: nextWarningCount,
-        fraudLevel: nextFraudLevel
+        fraudLevel: this.resolveFraudLevel(nextWarningCount)
       };
       if (fraudType === FraudType.NETWORK_DISRUPTION) {
         updateData.status = ExamAttemptStatus.DISCONNECTED;
@@ -621,40 +668,35 @@ export class ExamAttemptService implements OnModuleInit, OnModuleDestroy {
     // Tính điểm
     const score = await this.calculateScore(input.examId, input.answers, input.questionAnswers);
 
-    if (normalizedAnswers.length > 0) {
-      try {
-        // Lưu bài làm của thí sinh(sau này có thể mở rộng, hoặc phù hợp cho việc khiếu nại)
-        await this.studentAnswerService.createMany(normalizedAnswers, true);
-      } catch (error) {
-        this.logger.error(
-          `Failed to save student answers for examAttempt ${input.examAttemptId}. Continue submitting score/result.`,
-          error
-        );
-      }
-    }
+    const resultStatus = (await this.examService.hasEssayByExamId(input.examId))
+      ? ResultStatus.NOT_GRADED
+      : ResultStatus.PUBLISHED;
 
+    // Bài làm, trạng thái lượt và kết quả cùng một transaction: lỗi ở bước nào cũng hoàn tác toàn bộ
     await this.prisma.$transaction(async (tx) => {
       const examAttemptData: Prisma.ExamAttemptUpdateInput = {
         status: ExamAttemptStatus.COMPLETED,
         endTime: new Date()
       };
-      const resultStatus = (await this.examService.hasEssayByExamId(input.examId))
-        ? ResultStatus.NOT_GRADED
-        : ResultStatus.PUBLISHED;
 
       if (typeof input.consumedTime === 'number') {
         examAttemptData.consumedTime = input.consumedTime;
       }
-      // Cập nhật trạng thái lần thi
-      await tx.examAttempt.update({
+      // Cập nhật trạng thái lần thi; chỉ lượt chưa kết thúc mới được chốt (chặn nộp trùng/đồng thời)
+      const closed = await tx.examAttempt.updateMany({
         where: {
-          studentId_examSessionId: {
-            studentId: input.studentId,
-            examSessionId: input.examSessionId
-          }
+          examAttemptId: input.examAttemptId,
+          status: { notIn: [ExamAttemptStatus.COMPLETED, ExamAttemptStatus.TRANSFERRED] }
         },
-        data: examAttemptData
+        data: examAttemptData as Prisma.ExamAttemptUpdateManyMutationInput
       });
+      if (closed.count === 0) {
+        throw new ConflictException('Bài thi đã được nộp');
+      }
+
+      if (normalizedAnswers.length > 0) {
+        await tx.studentAnswer.createMany({ data: normalizedAnswers, skipDuplicates: true });
+      }
 
       // Lưu kết quả
       await tx.result.upsert({
@@ -1075,8 +1117,8 @@ export class ExamAttemptService implements OnModuleInit, OnModuleDestroy {
     const presence = await this.redisService.get(presenceKey);
 
     if (!presence) {
-      // Lần đầu kết nối → tạo mới
-      return await this.redisService.set(presenceKey, JSON.stringify({ ip: currentIp }), REDIS_TTL.EXAM_PRESENCE);
+      // Lần đầu kết nối hoặc kết nối lại sau khi presence hết hạn → tạo mới rồi xử lý khôi phục bên dưới
+      await this.redisService.set(presenceKey, JSON.stringify({ ip: currentIp }), REDIS_TTL.EXAM_PRESENCE);
     } else {
       // ✅ Đã có rồi → chỉ reset TTL, không cần set lại value
       await this.redisService.expire(presenceKey, REDIS_TTL.EXAM_PRESENCE);
@@ -1085,7 +1127,9 @@ export class ExamAttemptService implements OnModuleInit, OnModuleDestroy {
       const { ip: originalIp } = JSON.parse(presence);
       if (originalIp !== currentIp) {
         try {
-          return await this.handleIpChange(attemptId);
+          // Ghi nhận IP mới để mỗi lần đổi IP chỉ sinh một vi phạm IP_CHANGED
+          await this.redisService.set(presenceKey, JSON.stringify({ ip: currentIp }), REDIS_TTL.EXAM_PRESENCE);
+          await this.handleIpChange(attemptId);
         } catch (error) {
           this.logger.warn(`Handle IP change failed for attempt ${attemptId}`, error);
         }
@@ -1123,7 +1167,13 @@ export class ExamAttemptService implements OnModuleInit, OnModuleDestroy {
 
     if (attempt.status !== ExamAttemptStatus.IN_PROGRESS) return;
 
-    await this.reportFraud(attemptId, FraudType.NETWORK_DISRUPTION, new Date());
+    // Cộng dồn thời gian đã làm tới lúc mất kết nối; heartbeat khôi phục sẽ đặt lại lastResumedAt
+    const now = new Date();
+    const baseline = attempt.lastResumedAt ?? attempt.startTime;
+    const delta = Math.max(0, Math.floor((now.getTime() - new Date(baseline).getTime()) / 1000));
+    await this.examAttemptRepo.update(attemptId, { consumedTime: (attempt.consumedTime ?? 0) + delta });
+
+    await this.reportFraud(attemptId, FraudType.NETWORK_DISRUPTION, now);
 
     this.examSessionSseService.notifyAttemptDisconnected(attempt.examSessionId, {
       studentId: attempt.studentId,
@@ -1202,6 +1252,26 @@ export class ExamAttemptService implements OnModuleInit, OnModuleDestroy {
     if (examAttempt.status !== ExamAttemptStatus.IN_PROGRESS) {
       throw new BadRequestException(SAFE_MESSAGES.ACCESS_DENIED);
     }
+  }
+
+  /** Chỉ quản trị viên hoặc giám thị được phân công ca thi mới thao tác trên lượt làm bài của ca */
+  async assertCanSupervise(examSessionId: string, account: { accountId: string; roleName: string }) {
+    return this.examSessionService.assertCanMonitor(examSessionId, account);
+  }
+
+  /**
+   * Lượt làm bài phải thuộc đúng sinh viên đang gọi API (chống IDOR)
+   */
+  async assertAttemptOwner(examAttemptId: string, studentId: string | undefined) {
+    if (!UUID_PATTERN.test(examAttemptId ?? '')) {
+      throw new BadRequestException(SAFE_MESSAGES.ACCESS_DENIED);
+    }
+    const examAttempt = await this.getExamAttemptById(examAttemptId);
+    this.ensureExamAttemptFound(examAttempt);
+    if (!studentId || examAttempt.studentId !== studentId) {
+      throw new ForbiddenException(SAFE_MESSAGES.ACCESS_DENIED);
+    }
+    return examAttempt;
   }
 
   /**

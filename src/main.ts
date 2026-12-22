@@ -21,7 +21,8 @@ async function bootstrap() {
   app.enableCors({
     origin: AppConfig.CORS.ORIGINS,
     methods: AppConfig.CORS.METHODS,
-    credentials: AppConfig.CORS.CREDENTIALS
+    credentials: AppConfig.CORS.CREDENTIALS,
+    maxAge: 7200 // trình duyệt nhớ kết quả preflight 2h (Chrome tối đa 7200s) thay vì 5s mặc định
   });
   app.useGlobalPipes(
     new ValidationPipe({
@@ -55,7 +56,7 @@ async function bootstrap() {
   const port = configService.get<number>('PORT') || 3000;
 
   // Cực kỳ quan trọng: Phải dùng '0.0.0.0' để Render có thể kết nối từ bên ngoài
-  await app.listen(port, '0.0.0.0');
+  await app.listen(port);
 
   console.log(`Application is running on: http://localhost:${port}`);
 }

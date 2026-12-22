@@ -70,6 +70,7 @@ export class AccountRepository {
     const { search, type, roleName } = query;
 
     return {
+      deletedAt: null, // tài khoản đã xóa mềm không hiện trong danh sách
       ...(search && {
         OR: [
           { username: { contains: search, mode: 'insensitive' } },

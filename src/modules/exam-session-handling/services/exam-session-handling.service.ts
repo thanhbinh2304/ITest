@@ -1,3 +1,4 @@
+import { WrapperType } from 'common/types/wrapper.type';
 import {
   Injectable,
   NotFoundException,
@@ -26,8 +27,9 @@ export class ExamSessionHandlingService {
   constructor(
     private readonly examSessionHandlingRepo: ExamSessionHandlingRepository,
     private readonly prisma: PrismaService,
-    @Inject(forwardRef(() => ExamSessionSseService)) private readonly examSessionSseService: ExamSessionSseService,
-    @Inject(forwardRef(() => ExamSessionService)) private readonly examSessionService: ExamSessionService,
+    @Inject(forwardRef(() => ExamSessionSseService))
+    private readonly examSessionSseService: WrapperType<ExamSessionSseService>,
+    @Inject(forwardRef(() => ExamSessionService)) private readonly examSessionService: WrapperType<ExamSessionService>,
     private readonly examSessionTeacherService: ExamSessionTeacherService,
     private readonly examAttemptService: ExamAttemptService
   ) {}
@@ -56,6 +58,25 @@ export class ExamSessionHandlingService {
       throw new NotFoundException('Thí sinh không thuộc ca thi này');
     }
 
+    // Mã lượt trên đường dẫn phải đúng là lượt của thí sinh/ca thi trong dữ liệu gửi
+    if (examAttempt.examAttemptId !== examAttemptId) {
+      if (!(await this.prisma.examAttempt.findUnique({ where: { examAttemptId }, select: { examAttemptId: true } }))) {
+        throw new NotFoundException('Không tìm thấy dữ liệu');
+      }
+      throw new BadRequestException('Mã lượt làm bài không khớp với thí sinh và ca thi');
+    }
+
+    const nextStatus = this.mapAttemptStatusByHandlingType(dto.type);
+    const activeStatuses: ExamAttemptStatus[] = [
+      ExamAttemptStatus.IN_PROGRESS,
+      ExamAttemptStatus.PAUSE,
+      ExamAttemptStatus.DISCONNECTED
+    ];
+    // Không ghi đè lượt đã kết thúc (đã nộp / đã chuyển ca)
+    if (nextStatus && !activeStatuses.includes(examAttempt.status)) {
+      throw new BadRequestException('Lượt làm bài đã kết thúc, không thể áp dụng hình thức xử lý này');
+    }
+
     const result = await this.prisma.$transaction(async (tx) => {
       const created = await tx.examSessionHandling.create({
         data: {
@@ -67,9 +88,8 @@ export class ExamSessionHandlingService {
         }
       });
 
-      const nextStatus = this.mapAttemptStatusByHandlingType(dto.type);
-
-      if (nextStatus) {
+      // Đình chỉ được chốt bài bên dưới (COMPLETED + end_time + kết quả); chuyển ca chỉ đổi trạng thái
+      if (nextStatus === ExamAttemptStatus.TRANSFERRED) {
         await tx.examAttempt.update({
           where: { examAttemptId },
           data: { status: nextStatus }
@@ -79,8 +99,18 @@ export class ExamSessionHandlingService {
       return created;
     });
 
+    if (nextStatus === ExamAttemptStatus.COMPLETED) {
+      // Thu bài theo bản nháp hiện có: chấm điểm, lưu bài làm, đặt COMPLETED và end_time
+      await this.examAttemptService.closeOneAttempt(dto.examSessionId, examAttempt);
+    }
+
     // Gửi SSE cho thí sinh với type xử lý
-    this.examSessionSseService.notifySessionHandlingEvent(result.examSessionId, result.studentId, result.type);
+    this.examSessionSseService.notifySessionHandlingEvent(
+      result.examSessionId,
+      result.studentId,
+      result.type,
+      result.reason
+    );
 
     return result;
   }

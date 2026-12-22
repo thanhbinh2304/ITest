@@ -1,8 +1,20 @@
 import { SwaggerDoc } from 'common/swagger';
-import { Body, Controller, Delete, Get, Param, Patch, Post, Query } from '@nestjs/common';
-import { ResponseMessage } from 'common/decorators';
+import {
+  BadRequestException,
+  Body,
+  Controller,
+  Delete,
+  Get,
+  Param,
+  ParseArrayPipe,
+  ParseUUIDPipe,
+  Patch,
+  Post,
+  Query
+} from '@nestjs/common';
+import { ResponseMessage, Roles } from 'common/decorators';
 import { ApiBearerAuth, ApiQuery } from '@nestjs/swagger';
-import { SortOrder } from 'common/enums';
+import { SortOrder, UserRole } from 'common/enums';
 import { ExamRegistrationStatusType } from 'generated/prisma/enums';
 
 import { ExamRegistrationService } from '../services/exam-registration.service';
@@ -35,9 +47,17 @@ export class ExamRegistrationController {
     enum: ExamRegistrationStatusType,
     description: 'Filter by registration status.'
   })
+  @Roles(UserRole.ADMIN, UserRole.TEACHER)
   @Get(':examSessionId')
   @ResponseMessage('Lấy danh sách đăng ký thi thành công')
-  async getAll(@Param('examSessionId') examSessionId: string, @Query() query: ExamRegistrationSearchDto) {
+  async getAll(
+    @Param(
+      'examSessionId',
+      new ParseUUIDPipe({ exceptionFactory: () => new BadRequestException('Mã ca thi không hợp lệ') })
+    )
+    examSessionId: string,
+    @Query() query: ExamRegistrationSearchDto
+  ) {
     return this.examRegistrationService.findAll(examSessionId, query);
   }
 
@@ -46,9 +66,18 @@ export class ExamRegistrationController {
     bodyType: CreateExamRegistrationDto,
     isArray: true
   })
+  @Roles(UserRole.ADMIN, UserRole.TEACHER)
   @Post(':examSessionId')
   @ResponseMessage('Thêm danh sách thí sinh thi thành công')
-  async create(@Param('examSessionId') examSessionId: string, @Body() dto: CreateExamRegistrationDto[]) {
+  async create(
+    @Param(
+      'examSessionId',
+      new ParseUUIDPipe({ exceptionFactory: () => new BadRequestException('Mã ca thi không hợp lệ') })
+    )
+    examSessionId: string,
+    @Body(new ParseArrayPipe({ items: CreateExamRegistrationDto, whitelist: true, forbidNonWhitelisted: true }))
+    dto: CreateExamRegistrationDto[]
+  ) {
     return this.examRegistrationService.createMany(examSessionId, dto);
   }
 
@@ -56,9 +85,17 @@ export class ExamRegistrationController {
     summary: 'Set Exam Access State',
     bodyType: AccessStateDto
   })
+  @Roles(UserRole.ADMIN, UserRole.TEACHER)
   @Patch(':examSessionId/state')
   @ResponseMessage('Cập nhật quyền vào thi thành công')
-  async setExamAccessState(@Param('examSessionId') examSessionId: string, @Body() dto: AccessStateDto) {
+  async setExamAccessState(
+    @Param(
+      'examSessionId',
+      new ParseUUIDPipe({ exceptionFactory: () => new BadRequestException('Mã ca thi không hợp lệ') })
+    )
+    examSessionId: string,
+    @Body() dto: AccessStateDto
+  ) {
     return this.examRegistrationService.setExamAccessState(examSessionId, dto.isAccessGranted);
   }
 
@@ -66,18 +103,34 @@ export class ExamRegistrationController {
     summary: 'Set Student Exam Access State',
     bodyType: StudentAccessStateDto
   })
+  @Roles(UserRole.ADMIN, UserRole.TEACHER)
   @Patch(':examSessionId/student/state')
   @ResponseMessage('Cập nhật quyền vào thi thành công')
-  async setStudentExamAccessState(@Param('examSessionId') examSessionId: string, @Body() dto: StudentAccessStateDto) {
+  async setStudentExamAccessState(
+    @Param(
+      'examSessionId',
+      new ParseUUIDPipe({ exceptionFactory: () => new BadRequestException('Mã ca thi không hợp lệ') })
+    )
+    examSessionId: string,
+    @Body() dto: StudentAccessStateDto
+  ) {
     return this.examRegistrationService.setStudentExamAccessState(examSessionId, dto.studentCode, dto.isAccessGranted);
   }
 
   @SwaggerDoc({
     summary: 'Soft Delete Student from Exam Session'
   })
+  @Roles(UserRole.ADMIN, UserRole.TEACHER)
   @Delete(':examSessionId/students/:studentId')
   @ResponseMessage('Xóa sinh viên khỏi ca thi thành công')
-  async softDeleteStudent(@Param('examSessionId') examSessionId: string, @Param('studentId') studentId: string) {
+  async softDeleteStudent(
+    @Param(
+      'examSessionId',
+      new ParseUUIDPipe({ exceptionFactory: () => new BadRequestException('Mã ca thi không hợp lệ') })
+    )
+    examSessionId: string,
+    @Param('studentId') studentId: string
+  ) {
     return this.examRegistrationService.softDeleteStudent(examSessionId, studentId);
   }
 }

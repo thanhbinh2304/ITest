@@ -1,7 +1,8 @@
+import { UserRole } from 'common/enums';
 import { Body, Controller, Delete, Get, Param, Post, Put, UseInterceptors } from '@nestjs/common';
 import { SwaggerDoc } from 'common/swagger';
 import { TrimInterceptor } from 'common/interceptors';
-import { Public, ResponseMessage } from 'common/decorators';
+import { ResponseMessage, Roles } from 'common/decorators';
 
 import { RoleService } from '../services/role.service';
 import { CreateRoleDto, UpdateRoleDto } from '../dtos';
@@ -15,6 +16,7 @@ export class RoleController {
     summary: 'Get All Roles',
     status: 200
   })
+  @Roles(UserRole.ADMIN, UserRole.TEACHER)
   @Get()
   @ResponseMessage('Lấy danh sách quyền thành công')
   async getAll() {
@@ -27,7 +29,7 @@ export class RoleController {
     status: 201
   })
   @Post('')
-  @Public()
+  @Roles(UserRole.ADMIN)
   @UseInterceptors(new TrimInterceptor())
   @ResponseMessage('Tạo quyền thành công')
   async create(@Body() dto: CreateRoleDto) {
@@ -39,6 +41,7 @@ export class RoleController {
     bodyType: UpdateRoleDto,
     status: 200
   })
+  @Roles(UserRole.ADMIN)
   @Put(':roleId')
   @UseInterceptors(new TrimInterceptor())
   @ResponseMessage('Sửa quyền thành công')
@@ -50,6 +53,7 @@ export class RoleController {
     summary: 'Delete Role',
     status: 200
   })
+  @Roles(UserRole.ADMIN)
   @Delete(':roleId')
   @ResponseMessage('Xóa thành công')
   async softDelete(@Param('roleId') roleId: string) {

@@ -3,6 +3,7 @@ import { ExamSessionTeacher, Prisma } from 'generated/prisma/client';
 import { PrismaService } from 'modules/prisma/prisma.service';
 
 import { StatusFilter } from '../types';
+import { findActiveAssignmentsWithSchedule } from '../utils/schedule-conflict';
 
 @Injectable()
 export class ExamSessionTeacherRepository {
@@ -21,8 +22,21 @@ export class ExamSessionTeacherRepository {
       where: { examSessionId },
       select: {
         examSessionId: true,
-        date: true
+        date: true,
+        duration: true,
+        status: true
       }
+    });
+  }
+
+  async findActiveAssignmentsWithSchedule(teacherIds: string[], excludeExamSessionId?: string) {
+    return findActiveAssignmentsWithSchedule(this.prisma, teacherIds, excludeExamSessionId);
+  }
+
+  async findAssignmentWithSessionStatus(examSessionTeacherId: string) {
+    return await this.prisma.examSessionTeacher.findUnique({
+      where: { examSessionTeacherId },
+      select: { examSessionTeacherId: true, examSession: { select: { status: true } } }
     });
   }
 

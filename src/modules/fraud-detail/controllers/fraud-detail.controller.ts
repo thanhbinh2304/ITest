@@ -1,8 +1,8 @@
 import { Controller, Get, Param, Query } from '@nestjs/common';
 import { ApiBearerAuth, ApiQuery } from '@nestjs/swagger';
-import { SortOrder } from 'common/enums';
+import { SortOrder, UserRole } from 'common/enums';
 import { SwaggerDoc } from 'common/swagger';
-import { ResponseMessage } from 'common/decorators';
+import { ResponseMessage, Roles } from 'common/decorators';
 
 import { FraudDetailService } from '../services/fraud-detail.service';
 import { FraudDetailSearchDto } from '../dtos';
@@ -28,6 +28,7 @@ export class FraudDetailController {
     description: 'Sort order by occurredAt (desc or asc). Also accepts legacy values: 0 = desc, 1 = asc.',
     example: SortOrder.DESC
   })
+  @Roles(UserRole.ADMIN, UserRole.TEACHER)
   @Get('')
   @ResponseMessage('Get fraud details successfully')
   async findAll(@Query() query: FraudDetailSearchDto) {
@@ -38,6 +39,7 @@ export class FraudDetailController {
     summary: 'Get fraud detail by id',
     status: 200
   })
+  @Roles(UserRole.ADMIN, UserRole.TEACHER)
   @Get(':fraudDetailId')
   @ResponseMessage('Get fraud detail successfully')
   async findById(@Param('fraudDetailId') fraudDetailId: string) {

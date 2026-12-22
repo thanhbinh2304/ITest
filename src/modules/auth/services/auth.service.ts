@@ -1,5 +1,12 @@
 import { StudentService } from 'modules/student/services/student.service';
-import { BadRequestException, Injectable, NotFoundException, UnauthorizedException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ForbiddenException,
+  Injectable,
+  NotFoundException,
+  UnauthorizedException
+} from '@nestjs/common';
+import { AccountStatusType } from 'generated/prisma/enums';
 import { JwtService } from '@nestjs/jwt';
 import { AppConfig } from 'common/constants';
 import { env } from 'config';
@@ -107,6 +114,12 @@ export class AuthService {
   async validateUser(username: string, password: string) {
     const account = await this.accountService.findByUsername(username);
 
+    // Tài khoản đã xóa mềm coi như không tồn tại; tài khoản bị khóa không được đăng nhập
+    if (account?.deletedAt) return null;
+    if (account && account.status === AccountStatusType.INACTIVE) {
+      throw new ForbiddenException('Tài khoản đã bị khóa');
+    }
+
     if (account && account.password) {
       const passwordTrue = await comparePassword(password, account.password);
 
@@ -140,9 +153,9 @@ export class AuthService {
       sameSite: 'none' // cross-site set 'none'
     });
 
+    // refreshToken chỉ được gửi qua cookie HttpOnly, không trả trong body
     return {
-      accessToken: this.jwtService.sign(payload),
-      refreshToken
+      accessToken: this.jwtService.sign(payload)
     };
   }
 
@@ -178,7 +191,8 @@ export class AuthService {
 
       // Kiểm tra account có tồn tại không
       const account = await this.accountService.findById(payload.sub);
-      if (!account) throw new NotFoundException('Tài khoản không tồn tại');
+      if (!account || account.deletedAt) throw new NotFoundException('Tài khoản không tồn tại');
+      if (account.status === AccountStatusType.INACTIVE) throw new ForbiddenException('Tài khoản đã bị khóa');
 
       // Tạo accessToken mới
       const roleName = await this.roleService.getRoleNameByRoleId(account.roleId);

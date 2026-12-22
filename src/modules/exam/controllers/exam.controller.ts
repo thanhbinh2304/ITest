@@ -1,10 +1,10 @@
 import { Body, Controller, Get, Param, Patch, Post, Query, UseInterceptors } from '@nestjs/common';
 import { ApiBearerAuth, ApiQuery } from '@nestjs/swagger';
-import { ResponseMessage, User } from 'common/decorators';
+import { ResponseMessage, User, Roles } from 'common/decorators';
 import { IAccountRequest } from 'shared/interfaces';
 import { SwaggerDoc } from 'common/swagger';
 import { TrimInterceptor } from 'common/interceptors';
-import { SortOrder } from 'common/enums';
+import { SortOrder, UserRole } from 'common/enums';
 import { ExamSortBy } from 'common/enums/sort-by.enum';
 
 import { ExamService } from '../services/exam.service';
@@ -36,6 +36,7 @@ export class ExamController {
     enum: ExamSortBy,
     description: 'Sort field for exams.'
   })
+  @Roles(UserRole.ADMIN, UserRole.TEACHER)
   @Get('exam-set/:examSetId')
   @ResponseMessage('Lấy danh sách đề thi theo bộ đề thành công')
   async findByExamSetId(@Param('examSetId') examSetId: string, @Query() query: ExamSearchDto) {
@@ -49,8 +50,8 @@ export class ExamController {
   })
   @Get(':examId/detail')
   @ResponseMessage('Lấy chi tiết đề thi thành công')
-  async getExamDetail(@Param('examId') examId: string) {
-    return this.examService.getDetailByIdOrThrow(examId);
+  async getExamDetail(@Param('examId') examId: string, @User() account: IAccountRequest) {
+    return this.examService.getDetailForAccount(examId, account);
   }
 
   @SwaggerDoc({
@@ -69,6 +70,7 @@ export class ExamController {
     bodyType: CreateExamDto,
     status: 201
   })
+  @Roles(UserRole.ADMIN, UserRole.TEACHER)
   @Post('')
   @UseInterceptors(new TrimInterceptor())
   @ResponseMessage('Tạo đề thi thành công')
@@ -81,12 +83,14 @@ export class ExamController {
     bodyType: UpdateStatusDto,
     status: 200
   })
+  @Roles(UserRole.ADMIN)
   @Patch(':examId')
   @ResponseMessage('Duyệt đề thành công')
   async approveExam(@Param('examId') examId: string, @Body() dto: UpdateStatusDto) {
     return this.examService.updateStatus(examId, dto);
   }
 
+  @Roles(UserRole.ADMIN, UserRole.TEACHER)
   @Get('exam-content')
   async getExamContent(@Body() dto: { examAttemptId: string; examId: string }) {
     return this.examService.getExamContent(dto.examAttemptId, dto.examId);

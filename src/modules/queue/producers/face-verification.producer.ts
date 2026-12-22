@@ -22,7 +22,8 @@ export class FaceVerificationProducer {
         attempts: 2,
         backoff: { type: 'fixed', delay: 3000 },
         removeOnComplete: true,
-        removeOnFail: 50
+        // Không giữ job lỗi: dữ liệu job chứa ảnh khuôn mặt (base64)
+        removeOnFail: true
       }
     );
   }

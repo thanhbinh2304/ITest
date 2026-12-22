@@ -74,7 +74,7 @@ export class ExamSessionSseService {
         state.subscriberCount--;
         console.log(`[SSE] Disconnected | ${logLabel} | remaining: ${state.subscriberCount}`);
 
-        if (state.subscriberCount === 0 && state.subject.closed) {
+        if (state.subscriberCount === 0) {
           map.delete(key);
           console.log(`[SSE] Removed from memory: ${logLabel}`);
         }
@@ -125,6 +125,34 @@ export class ExamSessionSseService {
     if (!state) return;
 
     state.subject.next({ ...event, timestamp: new Date() });
+  }
+
+  /**
+   * Emit event không chứa dữ liệu riêng của ai (đổi trạng thái ca, nhắc giờ) đến mọi student đang nghe ca thi.
+   */
+  private emitToAllStudents(examSessionId: string, event: ExamSessionEvent): void {
+    const prefix = `${examSessionId}:`;
+    for (const [key, state] of this.studentChannels) {
+      if (key.startsWith(prefix)) state.subject.next({ ...event, timestamp: new Date() });
+    }
+  }
+
+  /**
+   * Event theo danh sách thí sinh: mỗi student chỉ nhận phần của chính mình (không lộ studentId/thời gian của người khác).
+   */
+  private emitAttemptsToEachStudent<T extends { studentId: string }>(
+    examSessionId: string,
+    type: ExamSessionEvent['type'],
+    payload: { updatedAttempts: T[] }
+  ): void {
+    for (const attempt of payload.updatedAttempts) {
+      this.emitToStudent(examSessionId, attempt.studentId, {
+        examSessionId,
+        type,
+        data: { ...payload, updatedAttempts: [attempt] },
+        timestamp: new Date()
+      });
+    }
   }
 
   // ─────────────────────────────────────────────
@@ -210,7 +238,14 @@ export class ExamSessionSseService {
       score: any;
     }
   ): void {
-    this.emitEvent({ examSessionId, type: 'TEACHER_COLLECTED', data: studentData, timestamp: new Date() });
+    const event: ExamSessionEvent = {
+      examSessionId,
+      type: 'TEACHER_COLLECTED',
+      data: studentData,
+      timestamp: new Date()
+    };
+    this.emitEvent(event);
+    this.emitToStudent(examSessionId, studentData.studentId, event);
   }
 
   notifyViolation(
@@ -224,15 +259,37 @@ export class ExamSessionSseService {
       details?: any;
     }
   ): void {
-    this.emitEvent({ examSessionId, type: 'STUDENT_VIOLATION', data: violationData, timestamp: new Date() });
+    const event: ExamSessionEvent = {
+      examSessionId,
+      type: 'STUDENT_VIOLATION',
+      data: violationData,
+      timestamp: new Date()
+    };
+    this.emitEvent(event);
+    // Thí sinh cũng nhận vi phạm của chính mình (vd: FACE_MISMATCH do worker phát hiện, FE không tự biết)
+    this.emitToStudent(examSessionId, violationData.studentId, event);
   }
 
   notifySessionStatusChanged(examSessionId: string, status: ExamSessionStatus): void {
-    this.emitEvent({ examSessionId, type: 'SESSION_STATUS_CHANGED', data: { status }, timestamp: new Date() });
+    const event: ExamSessionEvent = {
+      examSessionId,
+      type: 'SESSION_STATUS_CHANGED',
+      data: { status },
+      timestamp: new Date()
+    };
+    this.emitEvent(event);
+    this.emitToAllStudents(examSessionId, event);
   }
 
   notifyTimeWarning(examSessionId: string, remainingMinutes: number): void {
-    this.emitEvent({ examSessionId, type: 'TIME_WARNING', data: { remainingMinutes }, timestamp: new Date() });
+    const event: ExamSessionEvent = {
+      examSessionId,
+      type: 'TIME_WARNING',
+      data: { remainingMinutes },
+      timestamp: new Date()
+    };
+    this.emitEvent(event);
+    this.emitToAllStudents(examSessionId, event);
   }
 
   notifyAttemptPaused(
@@ -240,6 +297,7 @@ export class ExamSessionSseService {
     payload: { status: string; updatedAttempts: { studentId: string; consumedTime: number }[] }
   ): void {
     this.emitEvent({ examSessionId, type: 'ATTEMPT_PAUSED', data: payload, timestamp: new Date() });
+    this.emitAttemptsToEachStudent(examSessionId, 'ATTEMPT_PAUSED', payload);
   }
 
   notifyAttemptResumed(
@@ -247,6 +305,7 @@ export class ExamSessionSseService {
     payload: { status: string; updatedAttempts: { studentId: string; consumedTime: number; lastResumedAt: Date }[] }
   ): void {
     this.emitEvent({ examSessionId, type: 'ATTEMPT_RESUMED', data: payload, timestamp: new Date() });
+    this.emitAttemptsToEachStudent(examSessionId, 'ATTEMPT_RESUMED', payload);
   }
 
   notifyAttemptDisconnected(
@@ -264,11 +323,17 @@ export class ExamSessionSseService {
    * Gửi proctoring handle event (FORCE_SUBMIT, LOCK, ...) đến đúng student.
    * Chỉ student đó nhận, không broadcast sang student khác.
    */
-  notifySessionHandlingEvent(examSessionId: string, studentId: string, type: ProctoringHandleType): void {
+  notifySessionHandlingEvent(
+    examSessionId: string,
+    studentId: string,
+    type: ProctoringHandleType,
+    reason?: string
+  ): void {
     this.emitToStudent(examSessionId, studentId, {
       examSessionId,
       type,
-      data: null,
+      // FE lọc sự kiện theo data.studentId — để null thì thí sinh bỏ qua sự kiện
+      data: { studentId, reason },
       timestamp: new Date()
     });
   }

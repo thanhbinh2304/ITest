@@ -20,7 +20,8 @@ export const AppConfig = {
   DOMAIN: {
     FE: process.env.DOMAIN_FE || 'http://localhost:3001',
     BE: process.env.DOMAIN_BE || 'http://localhost:3000',
-    API_PY: process.env.DOMAIN_API_PY || 'https://api-face-fbv5.onrender.com'
+    // Cho phép trỏ dịch vụ nhận diện khuôn mặt sang môi trường khác (test/staging) qua biến môi trường
+    API_PY: process.env.DOMAIN_API_PY || process.env.FACE_API_URL || 'https://api-face-fbv5.onrender.com'
   },
   PASSWORD: {
     MIN_LENGTH: 6,

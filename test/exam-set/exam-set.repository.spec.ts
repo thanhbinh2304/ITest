@@ -1,5 +1,5 @@
 import { Test, TestingModule } from '@nestjs/testing';
-import { ExamSet, ExamSetStatus } from 'generated/prisma/client';
+import { ExamSet } from 'generated/prisma/client';
 import { ExamSetRepository } from 'modules/exam-set/repositories/exam-set.repository';
 import { PrismaService } from 'modules/prisma/prisma.service';
 import { CreateExamSetDto, UpdateExamSetDto } from 'modules/exam-set/dtos';
@@ -66,11 +66,11 @@ describe('ExamSetRepository', () => {
 
       mockPrismaService.examSet.create.mockResolvedValue(mockExamSet);
 
-      const result = await repository.create({ ...createExamSetDto, status: ExamSetStatus.PENDING }, createdBy);
+      const result = await repository.create(createExamSetDto, createdBy);
 
       expect(result).toEqual(mockExamSet);
       expect(mockPrismaService.examSet.create).toHaveBeenCalledWith({
-        data: { ...createExamSetDto, status: ExamSetStatus.PENDING, createdBy }
+        data: { ...createExamSetDto, createdBy }
       });
       expect(mockPrismaService.examSet.create).toHaveBeenCalledTimes(1);
     });
@@ -85,9 +85,7 @@ describe('ExamSetRepository', () => {
 
       mockPrismaService.examSet.create.mockRejectedValue(error);
 
-      await expect(
-        repository.create({ ...createExamSetDto, status: ExamSetStatus.PENDING }, createdBy)
-      ).rejects.toThrow('Database error');
+      await expect(repository.create(createExamSetDto, createdBy)).rejects.toThrow('Database error');
     });
 
     it('should pass createdBy correctly when creating', async () => {
@@ -99,13 +97,12 @@ describe('ExamSetRepository', () => {
 
       mockPrismaService.examSet.create.mockResolvedValue(mockExamSet);
 
-      await repository.create({ ...createExamSetDto, status: ExamSetStatus.PENDING }, createdBy);
+      await repository.create(createExamSetDto, createdBy);
 
       expect(mockPrismaService.examSet.create).toHaveBeenCalledWith({
         data: {
           name: 'Science Exam',
           courseId: 'course-123',
-          status: ExamSetStatus.PENDING,
           createdBy: 'user-789'
         }
       });

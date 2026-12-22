@@ -22,6 +22,7 @@ export class RoleRepository {
 
   async findAll(): Promise<Role[]> {
     return await this.prisma.role.findMany({
+      where: { deletedAt: null },
       orderBy: { createdAt: 'desc' }
     });
   }
@@ -37,7 +38,8 @@ export class RoleRepository {
     const role = await this.prisma.role.findUnique({
       where: { roleName }
     });
-    return role ? role.roleId : null; // Trả về ID nếu tìm thấy, ngược lại trả null
+    // Vai trò đã xóa mềm không được dùng để tạo tài khoản mới
+    return role && !role.deletedAt ? role.roleId : null; // Trả về ID nếu tìm thấy, ngược lại trả null
   }
 
   async findRoleNameByRoleId(roleId): Promise<string | null> {

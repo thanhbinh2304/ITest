@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { PrismaService } from 'modules/prisma/prisma.service';
 import { ExamSession, Prisma } from 'generated/prisma/client';
-import { ExamSessionStatus, ExamSessionStatus as PrismaExamSessionStatus } from 'generated/prisma/enums';
+import { ExamSessionStatus, ExamSessionStatus as PrismaExamSessionStatus, ExamStatus } from 'generated/prisma/enums';
 
 import { CreateExamSessionDto, ExamSessionCompactSearchDto, ExamSessionSearchDto } from '../dtos';
 
@@ -333,6 +333,7 @@ export class ExamSessionRepository {
         examSet: {
           include: {
             exams: {
+              where: { deletedAt: null },
               select: {
                 examId: true
               }
@@ -363,6 +364,8 @@ export class ExamSessionRepository {
             exams: {
               select: {
                 examId: true,
+                deletedAt: true,
+                status: true,
                 examCodes: true,
                 title: true,
                 examSetId: true,
@@ -379,6 +382,7 @@ export class ExamSessionRepository {
                         groupId: true,
                         groupIndex: true,
                         instruction: true,
+                        mediaUrls: true,
                         questions: {
                           orderBy: { questionNumber: 'asc' },
                           select: {
@@ -416,7 +420,10 @@ export class ExamSessionRepository {
 
     if (!examSession) return null;
 
-    const randomExam = this.pickRandomExam(examSession.examSet.exams);
+    // Chỉ giao đề chưa xóa mềm và đã được duyệt cho lượt mới (đề cũ vẫn có trong danh sách để vào lại)
+    const randomExam = this.pickRandomExam(
+      examSession.examSet.exams.filter((exam) => !exam.deletedAt && exam.status === ExamStatus.ACCEPTED)
+    );
 
     return {
       ...examSession,
@@ -473,6 +480,7 @@ export class ExamSessionRepository {
       where: {
         ...this.buildWhere(query),
         examSet: {
+          ...((query as { courseId?: string }).courseId && { courseId: (query as { courseId?: string }).courseId }),
           course: {
             teacherCourses: {
               some: {
@@ -505,6 +513,7 @@ export class ExamSessionRepository {
       where: {
         ...this.buildWhere(query),
         examSet: {
+          ...((query as { courseId?: string }).courseId && { courseId: (query as { courseId?: string }).courseId }),
           course: {
             teacherCourses: {
               some: {

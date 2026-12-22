@@ -1,5 +1,6 @@
-import { ApiProperty } from '@nestjs/swagger';
-import { IsDateString, IsNotEmpty, IsString } from 'class-validator';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { Transform } from 'class-transformer';
+import { IsDateString, IsNotEmpty, IsOptional, IsString } from 'class-validator';
 
 export class CreateExamRegistrationDto {
   @ApiProperty({
@@ -16,12 +17,13 @@ export class CreateExamRegistrationDto {
   @IsNotEmpty()
   fullName: string;
 
-  @ApiProperty({
+  @ApiPropertyOptional({
     example: '2004-01-25'
   })
-  @IsDateString()
-  @IsNotEmpty()
-  dateOfBirth: string;
+  @Transform(({ value }) => value || undefined) // "" từ file Excel = không có ngày sinh
+  @IsOptional()
+  @IsDateString({ strict: true })
+  dateOfBirth?: string;
 
   @ApiProperty({
     example: '25.01'

@@ -1,7 +1,10 @@
 import { randomUUID } from 'crypto';
 
+import { WrapperType } from 'common/types/wrapper.type';
 import {
   BadRequestException,
+  ConflictException,
+  ForbiddenException,
   forwardRef,
   Inject,
   Injectable,
@@ -31,6 +34,7 @@ import { StudentService } from 'modules/student/services/student.service';
 import { TeacherService } from 'modules/teacher/services/teacher.service';
 import { QuestionAnswerWithQuestion } from 'modules/question-answer/repositories/question-answer.repository';
 import { ExamDraftService } from 'modules/exam-draft/services/exam-draft.service';
+import { assertNoTeacherScheduleConflict } from 'modules/exam-session-teacher/utils/schedule-conflict';
 
 import { ExamSessionRepository } from '../repositories/exam-session.repository';
 import {
@@ -48,16 +52,16 @@ export class ExamSessionService {
   constructor(
     private readonly examSessionRepo: ExamSessionRepository,
     @Inject(forwardRef(() => QuestionAnswerService))
-    private readonly questionAnswerService: QuestionAnswerService,
+    private readonly questionAnswerService: WrapperType<QuestionAnswerService>,
     @Inject(forwardRef(() => ExamService))
-    private readonly examService: ExamService,
+    private readonly examService: WrapperType<ExamService>,
     @Inject(forwardRef(() => ExamRegistrationService))
-    private readonly examRegistrationservice: ExamRegistrationService,
+    private readonly examRegistrationservice: WrapperType<ExamRegistrationService>,
     private readonly examDraftService: ExamDraftService,
     private readonly redisService: RedisService,
     private readonly sseService: ExamSessionSseService,
     @Inject(forwardRef(() => ExamAttemptService))
-    private readonly examAttemptService: ExamAttemptService,
+    private readonly examAttemptService: WrapperType<ExamAttemptService>,
     private readonly prisma: PrismaService,
     private readonly profileService: ProfileService,
     private readonly faceVerificationService: FaceVerificationService,
@@ -164,7 +168,7 @@ export class ExamSessionService {
   async create(examSessionDto: CreateExamSessionDto, createdBy: string) {
     const examSetId = examSessionDto.examSetId;
     const exams = await this.examService.getExamsByExamSetId(examSetId);
-    if (exams && exams.length === 0) throw new BadRequestException('Bộ đề chưa có đề nào');
+    if (exams && exams.length === 0) throw new BadRequestException('Bộ đề chưa có đề nào được duyệt');
 
     const ttlSeconds = this.calculateCacheTTL(examSessionDto.date, examSessionDto.duration);
 
@@ -198,6 +202,12 @@ export class ExamSessionService {
 
     const { teacherIds, ...examSessionData } = examSessionDto;
     const uniqueTeacherIds = Array.isArray(teacherIds) ? Array.from(new Set(teacherIds)) : [];
+    await assertNoTeacherScheduleConflict(
+      this.prisma,
+      uniqueTeacherIds,
+      new Date(examSessionDto.date),
+      examSessionDto.duration
+    );
 
     return await this.prisma.$transaction(async (tx) => {
       const examSession = await tx.examSession.create({
@@ -263,7 +273,7 @@ export class ExamSessionService {
       const exams = examsBySet[i];
 
       if (!exams?.length) {
-        throw new BadRequestException(`Bộ đề ${examSetId} chưa có đề nào`);
+        throw new BadRequestException(`Bộ đề ${examSetId} chưa có đề nào được duyệt`);
       }
 
       const items = groupedByExamSet.get(examSetId)!;
@@ -357,8 +367,39 @@ export class ExamSessionService {
     return { count: createdCount };
   }
 
+  /**
+   * Chỉ quản trị viên hoặc giám thị được phân công ca thi mới được xem dữ liệu giám sát của ca.
+   * Mã ca sai định dạng → 400; không tồn tại → 404.
+   */
+  async assertCanMonitor(examSessionId: string, account: { accountId: string; roleName: string }) {
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(examSessionId ?? '')) {
+      throw new BadRequestException('Mã ca thi không hợp lệ');
+    }
+    if (!(await this.examSessionRepo.existsById(examSessionId))) {
+      throw new NotFoundException('Không tìm thấy dữ liệu');
+    }
+    if (account.roleName === AppConfig.ROLE.ADMIN) return;
+    const assigned = await this.prisma.examSessionTeacher.count({
+      where: { examSessionId, teacher: { accountId: account.accountId } }
+    });
+    if (!assigned) {
+      throw new ForbiddenException(SAFE_MESSAGES.ACCESS_DENIED);
+    }
+  }
+
   async changeStatus(examSessionId: string, examSessionDto: ChangeExamSessionStatusDto) {
     const status = examSessionDto.status as unknown as PrismaExamSessionStatus;
+    const current = await this.examSessionRepo.findStatusById(examSessionId);
+    if (!current) {
+      throw new NotFoundException('Ca thi không tồn tại');
+    }
+    // API này chỉ dùng để bắt đầu ca thi; tạm dừng/tiếp tục và kết thúc có API riêng (cập nhật cả lượt làm bài)
+    const allowed: Partial<Record<PrismaExamSessionStatus, PrismaExamSessionStatus[]>> = {
+      [PrismaExamSessionStatus.NOT_STARTED]: [PrismaExamSessionStatus.IN_PROGRESS]
+    };
+    if (current !== status && !allowed[current]?.includes(status)) {
+      throw new BadRequestException(`Không thể chuyển ca thi từ ${current} sang ${status}`);
+    }
     const examSession = await this.examSessionRepo.updateById(examSessionId, {
       status
     });
@@ -434,8 +475,9 @@ export class ExamSessionService {
     // Bắn SSE thông báo phòng thi đã đóng
     this.sseService.notifySessionStatusChanged(examSessionId, PrismaExamSessionStatus.FINISHED);
 
-    // Đóng các kết nối
+    // Đóng các kết nối của giám thị và của từng thí sinh
     this.sseService.closeSession(examSessionId);
+    this.sseService.closeAllStudentChannels(examSessionId);
   }
 
   async ensureExamSessionStatus(examSessionId: string, status: PrismaExamSessionStatus) {
@@ -484,6 +526,23 @@ export class ExamSessionService {
   }
 
   async joinExamSession(examSessionId: string, context: JoinExamSessionContextDto, file?: Express.Multer.File) {
+    // Hai yêu cầu vào thi đồng thời của cùng thí sinh: chỉ một yêu cầu được xử lý, yêu cầu kia nhận 409
+    const lockKey = `exam:join-lock:${examSessionId}:${context.numberCode}`;
+    if (!(await this.redisService.setIfAbsent(lockKey, '1', 30))) {
+      throw new ConflictException('Dữ liệu đã tồn tại');
+    }
+    try {
+      return await this.joinExamSessionUnlocked(examSessionId, context, file);
+    } finally {
+      await this.redisService.delete(lockKey);
+    }
+  }
+
+  private async joinExamSessionUnlocked(
+    examSessionId: string,
+    context: JoinExamSessionContextDto,
+    file?: Express.Multer.File
+  ) {
     const { accountId, numberCode, ip } = context;
 
     const studentCode = await this.studentService.getStudentCodeByStudentId(numberCode);
@@ -505,6 +564,10 @@ export class ExamSessionService {
 
     // Kiểm tra xem vào thi lại hay lần đầu vào làm bài thi
     if (!examAttempt) {
+      // Ca đã khóa chỉ cho thí sinh đang thi vào lại, không nhận người mới
+      if (examSession.isLocked) {
+        throw new BadRequestException('Ca thi đã bị khóa, không thể vào thi');
+      }
       // Lần đầu vào thi
       return this.handleFirstTimeJoin(examSessionId, numberCode, ip, examSession, studentCode!);
     }
@@ -597,6 +660,9 @@ export class ExamSessionService {
     examSession: any,
     studentCode: string
   ) {
+    if (!examSession.examDetail) {
+      throw new BadRequestException('Ca thi chưa có đề thi được duyệt');
+    }
     const examVariants = ExamShuffleHelper.generateExamVariants(
       examSession.examDetail.parts,
       examSession.examDetail.examCodes
@@ -638,7 +704,7 @@ export class ExamSessionService {
   ) {
     // ✅ Lấy đúng examDetail theo examId đã lưu
     const examDetail = examSession.examSet?.exams?.find((exam: any) => exam.examId === examIdOld) ?? null;
-    const examDetailFinal = ExamShuffleHelper.shuffleExam(examDetail.parts, examCode);
+    const examDetailFinal = ExamShuffleHelper.variantFor(examDetail.parts, examDetail.examCodes, examCode);
 
     const [, cachedSubmission] = await Promise.all([
       this.examAttemptService.update(examAttemptId, {
@@ -713,7 +779,7 @@ export class ExamSessionService {
                 END,
             status = 'PAUSE'
           WHERE exam_session_id = ${examSessionId}
-            AND status <> 'COMPLETED'
+            AND status IN ('IN_PROGRESS', 'DISCONNECTED', 'PAUSE')
           RETURNING
             student_id AS "studentId",
             consumed_time AS "consumedTime"
@@ -759,7 +825,7 @@ export class ExamSessionService {
             status = 'IN_PROGRESS',
             last_resumed_at = ${now}::timestamptz
           WHERE exam_session_id = ${examSessionId}
-            AND status <> 'COMPLETED'
+            AND status = 'PAUSE'
           RETURNING
             student_id AS "studentId",
             consumed_time AS "consumedTime"

@@ -1,9 +1,24 @@
-import { Body, Controller, Get, MessageEvent, Param, Patch, Post, Query, Req, Sse, UploadedFile } from '@nestjs/common';
-import { ResponseMessage, User } from 'common/decorators';
+import {
+  Body,
+  Controller,
+  ForbiddenException,
+  Get,
+  MessageEvent,
+  Param,
+  ParseArrayPipe,
+  Patch,
+  Post,
+  Query,
+  Req,
+  Sse,
+  UploadedFile
+} from '@nestjs/common';
+import { SAFE_MESSAGES } from 'common/constants';
+import { ResponseMessage, User, Roles } from 'common/decorators';
 import { IAccountRequest } from 'shared/interfaces';
 import { ApiBearerAuth, ApiQuery } from '@nestjs/swagger';
 import { SwaggerDoc } from 'common/swagger';
-import { SortOrder } from 'common/enums';
+import { SortOrder, UserRole } from 'common/enums';
 import { ExamSessionSortBy } from 'common/enums/sort-by.enum';
 import { ExamSessionStatus } from 'generated/prisma/enums';
 import { Observable, Subject } from 'rxjs';
@@ -60,6 +75,7 @@ export class ExamSessionController {
     enum: ExamSessionSortBy,
     description: 'Sort field for exam sessions.'
   })
+  @Roles(UserRole.ADMIN, UserRole.TEACHER)
   @Get()
   @ResponseMessage('Lấy danh sách ca thi thành công')
   async findAll(@Query() query: ExamSessionSearchDto) {
@@ -75,6 +91,7 @@ export class ExamSessionController {
   @ApiQuery({ name: 'page', required: false, type: Number, example: 1 })
   @ApiQuery({ name: 'limit', required: false, type: Number, example: 10 })
   @ApiQuery({ name: 'examSessionCode', required: false, type: String, example: 'ES001' })
+  @Roles(UserRole.ADMIN, UserRole.TEACHER)
   @Get('search')
   @ResponseMessage('Tìm kiếm ca thi thành công')
   async searchCompact(@Query() query: ExamSessionCompactSearchDto) {
@@ -109,6 +126,7 @@ export class ExamSessionController {
     enum: ExamSessionSortBy,
     description: 'Sort field for exam sessions.'
   })
+  @Roles(UserRole.STUDENT)
   @Get('my-sessions')
   @ResponseMessage('Lấy danh sách ca thi của tài khoản hiện tại thành công')
   async findMySessions(@User() account: IAccountRequest, @Query() query: ExamSessionSearchDto) {
@@ -153,6 +171,7 @@ export class ExamSessionController {
     enum: ExamSessionSortBy,
     description: 'Sort field for exam sessions.'
   })
+  @Roles(UserRole.TEACHER)
   @Get('teacher-sessions')
   @ResponseMessage('Lấy danh sách ca thi của giảng viên theo môn học thành công')
   async findTeacherSessions(@User() account: IAccountRequest, @Query() query: TeacherExamSessionSearchDto) {
@@ -177,6 +196,7 @@ export class ExamSessionController {
     summary: 'Create Exam-Session',
     bodyType: CreateExamSessionDto
   })
+  @Roles(UserRole.ADMIN, UserRole.TEACHER)
   @Post('')
   @ResponseMessage('Tạo ca thi thành công')
   async create(@Body() dto: CreateExamSessionDto, @User() account: IAccountRequest) {
@@ -188,24 +208,33 @@ export class ExamSessionController {
     bodyType: CreateExamSessionDto,
     isArray: true
   })
+  @Roles(UserRole.ADMIN, UserRole.TEACHER)
   @Post('bulk')
   @ResponseMessage('Thêm danh sách ca thi thành công')
-  async createMany(@Body() dto: CreateExamSessionDto[], @User() account: IAccountRequest) {
+  async createMany(
+    @Body(new ParseArrayPipe({ items: CreateExamSessionDto, whitelist: true, forbidNonWhitelisted: true }))
+    dto: CreateExamSessionDto[],
+    @User() account: IAccountRequest
+  ) {
     return this.examSessionService.createMany(dto, account.accountId);
   }
 
+  @Roles(UserRole.ADMIN, UserRole.TEACHER)
   @Patch(':examSessionId/status')
   @ResponseMessage('Thay đổi trạng thái thành công')
   async changeStatus(@Param('examSessionId') examSessionId: string, @Body() dto: ChangeExamSessionStatusDto) {
     return await this.examSessionService.changeStatus(examSessionId, dto);
   }
 
+  @Roles(UserRole.ADMIN, UserRole.TEACHER)
   @Post(':examSessionId/close')
   @ResponseMessage('Đóng ca thi thành công')
-  async closeExamSession(@Param('examSessionId') examSessionId: string) {
+  async closeExamSession(@Param('examSessionId') examSessionId: string, @User() account: IAccountRequest) {
+    await this.examSessionService.assertCanMonitor(examSessionId, account);
     return this.examSessionService.closeExamSession(examSessionId);
   }
 
+  @Roles(UserRole.STUDENT)
   @Post(':examSessionId/join')
   @ImageUploadInterceptor('face')
   @ResponseMessage('Vào phòng thi thành công')
@@ -224,8 +253,14 @@ export class ExamSessionController {
     );
   }
 
+  @Roles(UserRole.ADMIN, UserRole.TEACHER)
   @Patch(':examSessionId/lock-state')
-  async setExamSessionLockState(@Param('examSessionId') examSessionId: string, @Body() dto: LockStateDto) {
+  async setExamSessionLockState(
+    @Param('examSessionId') examSessionId: string,
+    @Body() dto: LockStateDto,
+    @User() account: IAccountRequest
+  ) {
+    await this.examSessionService.assertCanMonitor(examSessionId, account);
     return this.examSessionService.setExamSessionLockState(examSessionId, dto.isLocked);
   }
 
@@ -233,8 +268,14 @@ export class ExamSessionController {
     summary: 'Set Exam-Session Pause State',
     bodyType: SetPauseStateDto
   })
+  @Roles(UserRole.ADMIN, UserRole.TEACHER)
   @Patch(':examSessionId/pause-state')
-  async setPauseState(@Param('examSessionId') examSessionId: string, @Body() dto: SetPauseStateDto) {
+  async setPauseState(
+    @Param('examSessionId') examSessionId: string,
+    @Body() dto: SetPauseStateDto,
+    @User() account: IAccountRequest
+  ) {
+    await this.examSessionService.assertCanMonitor(examSessionId, account);
     return this.examSessionService.setPauseState(examSessionId, dto.isPaused);
   }
 
@@ -265,12 +306,19 @@ export class ExamSessionController {
   // Teacher SSE — nhận toàn bộ events của ca thi
   // ─────────────────────────────────────────────
 
+  @Roles(UserRole.ADMIN, UserRole.TEACHER)
   @Sse(':examSessionId/events')
   @SwaggerDoc({
     summary: 'SSE stream for exam session dashboard updates (for proctors)',
     description: 'Real-time events stream for proctors to monitor exam session'
   })
-  streamEvents(@Req() req: Request, @Param('examSessionId') examSessionId: string): Observable<MessageEvent> {
+  async streamEvents(
+    @Req() req: Request,
+    @Param('examSessionId') examSessionId: string,
+    @User() account: IAccountRequest
+  ): Promise<Observable<MessageEvent>> {
+    // Kiểm tra trước khi mở luồng để trả 403/404 thay vì 200
+    await this.examSessionService.assertCanMonitor(examSessionId, account);
     const disconnect$ = new Subject<void>();
 
     req.on('close', () => {
@@ -291,6 +339,7 @@ export class ExamSessionController {
   // Student SSE — chỉ nhận events dành riêng cho student đó
   // ─────────────────────────────────────────────
 
+  @Roles(UserRole.STUDENT)
   @Sse(':examSessionId/student-events/:studentId')
   @SwaggerDoc({
     summary: 'SSE stream for individual student (proctoring handle, retake, ...)',
@@ -299,8 +348,13 @@ export class ExamSessionController {
   streamStudentEvents(
     @Req() req: Request,
     @Param('examSessionId') examSessionId: string,
-    @Param('studentId') studentId: string
+    @Param('studentId') studentId: string,
+    @User() account: IAccountRequest
   ): Observable<MessageEvent> {
+    // Sinh viên chỉ được nghe luồng sự kiện của chính mình
+    if (account.numberCode !== studentId) {
+      throw new ForbiddenException(SAFE_MESSAGES.ACCESS_DENIED);
+    }
     const disconnect$ = new Subject<void>();
 
     req.on('close', () => {

@@ -109,9 +109,9 @@ describe('AccountController', () => {
       const expectedResult = { success: true, message: 'Account deleted successfully' };
       mockAccountService.softDelete.mockResolvedValue(expectedResult);
 
-      const result = await controller.softDelete(accountId);
+      const result = await controller.softDelete({ accountId: 'admin-1' } as any, accountId);
 
-      expect(service.softDelete).toHaveBeenCalledWith(accountId);
+      expect(service.softDelete).toHaveBeenCalledWith(accountId, 'admin-1');
       expect(service.softDelete).toHaveBeenCalledTimes(1);
       expect(result).toEqual(expectedResult);
     });
@@ -121,8 +121,10 @@ describe('AccountController', () => {
       const error = new Error('Account not found');
       mockAccountService.softDelete.mockRejectedValue(error);
 
-      await expect(controller.softDelete(accountId)).rejects.toThrow('Account not found');
-      expect(service.softDelete).toHaveBeenCalledWith(accountId);
+      await expect(controller.softDelete({ accountId: 'admin-1' } as any, accountId)).rejects.toThrow(
+        'Account not found'
+      );
+      expect(service.softDelete).toHaveBeenCalledWith(accountId, 'admin-1');
     });
 
     it('should handle errors when soft deleting account', async () => {
@@ -130,7 +132,7 @@ describe('AccountController', () => {
       const error = new Error('Database error');
       mockAccountService.softDelete.mockRejectedValue(error);
 
-      await expect(controller.softDelete(accountId)).rejects.toThrow('Database error');
+      await expect(controller.softDelete({ accountId: 'admin-1' } as any, accountId)).rejects.toThrow('Database error');
     });
   });
 });

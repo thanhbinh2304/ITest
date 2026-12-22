@@ -357,7 +357,10 @@ export class AccountService {
     return await this.accountRepo.update(accountId, { password });
   }
 
-  async softDelete(accountId: string) {
+  async softDelete(accountId: string, currentAccountId?: string) {
+    if (currentAccountId && accountId === currentAccountId) {
+      throw new BadRequestException('Không thể xóa tài khoản của chính mình');
+    }
     return await this.accountRepo.update(accountId, { deletedAt: new Date() });
   }
 

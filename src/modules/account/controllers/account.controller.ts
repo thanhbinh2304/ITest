@@ -56,6 +56,7 @@ export class AccountController {
     type: String,
     description: 'Filter accounts by role name.'
   })
+  @Roles(UserRole.ADMIN, UserRole.TEACHER)
   @Get()
   @ResponseMessage('Lấy danh sách tài khoản thành công')
   async getAll(@Query() query: AccountSearchDto) {
@@ -75,6 +76,20 @@ export class AccountController {
     return this.accountService.createByLocal(account, dto);
   }
 
+  @SwaggerDoc({
+    summary: 'Create Accounts',
+    bodyType: CreateAccountLocalBulkDto,
+    status: 201
+  })
+  @Roles(UserRole.ADMIN, UserRole.TEACHER)
+  @Post('bulk')
+  @ResponseMessage('Tạo danh sách tài khoản thành công')
+  async createMany(@Body() dto: CreateAccountLocalBulkDto) {
+    return this.accountService.createManyByLocalSameRole(dto);
+  }
+
+  // Đặt sau 'bulk' để đường dẫn /accounts/bulk không bị khớp nhầm vào :examSessionId
+  @Roles(UserRole.ADMIN, UserRole.TEACHER)
   @Post(':examSessionId')
   @ResponseMessage('Tạo tài khoản thành công')
   async createInExamSession(
@@ -83,17 +98,6 @@ export class AccountController {
     @Body() dto: CreateAccountLocalDto
   ) {
     return this.accountService.createByLocal(account, dto, examSessionId);
-  }
-
-  @SwaggerDoc({
-    summary: 'Create Accounts',
-    bodyType: CreateAccountLocalBulkDto,
-    status: 201
-  })
-  @Post('bulk')
-  @ResponseMessage('Tạo danh sách tài khoản thành công')
-  async createMany(@Body() dto: CreateAccountLocalBulkDto) {
-    return this.accountService.createManyByLocalSameRole(dto);
   }
 
   @SwaggerDoc({
@@ -113,6 +117,7 @@ export class AccountController {
     bodyType: UpdatePasswordInExamSessionDto,
     status: 200
   })
+  @Roles(UserRole.ADMIN, UserRole.TEACHER)
   @Patch(':examSessionId/password')
   @ResponseMessage('Cập nhật mật khẩu thành công')
   async updatePasswordInExamSession(
@@ -138,11 +143,12 @@ export class AccountController {
     summary: 'Delete Account',
     status: 200
   })
+  @Roles(UserRole.ADMIN)
   @Delete(':accountId')
   @AuditLog({ entityName: 'Account', action: 'Delete', entityIdParam: 'accountId' })
   @ResponseMessage('Xóa thành công')
-  async softDelete(@Param('accountId') accountId: string) {
-    return this.accountService.softDelete(accountId);
+  async softDelete(@User() account: IAccountRequest, @Param('accountId') accountId: string) {
+    return this.accountService.softDelete(accountId, account.accountId);
   }
 
   @SwaggerDoc({
@@ -150,6 +156,7 @@ export class AccountController {
     bodyType: ChangeAccountStatusDto,
     status: 200
   })
+  @Roles(UserRole.ADMIN)
   @Patch(':accountId/status')
   @ResponseMessage('Đổi trạng thái thành công')
   async changeStatus(

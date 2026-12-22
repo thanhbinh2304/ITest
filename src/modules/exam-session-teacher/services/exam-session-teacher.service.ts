@@ -6,6 +6,7 @@ import { TeacherService } from 'modules/teacher/services/teacher.service';
 import { ExamSessionTeacherRepository } from '../repositories/exam-session-teacher.repository';
 import { CreateExamSessionTeacherDto } from '../dtos';
 import { StatusFilter, ValidateInvigilatorAssignmentOptions } from '../types';
+import { throwIfScheduleConflict } from '../utils/schedule-conflict';
 
 @Injectable()
 export class ExamSessionTeacherService {
@@ -23,6 +24,9 @@ export class ExamSessionTeacherService {
     }
 
     const examSession = await this.examSessionTeacherRepo.findExamSessionById(examSessionId);
+    if (!examSession) {
+      throw new NotFoundException('Không tìm thấy dữ liệu');
+    }
 
     const existedAssignments = await this.examSessionTeacherRepo.findByExamSessionIdAndTeacherIds(
       examSessionId,
@@ -36,17 +40,12 @@ export class ExamSessionTeacherService {
     }
 
     if (examSession) {
-      const conflictAssignments = await this.examSessionTeacherRepo.findTeacherConflictsAtSameDate(
-        examSessionId,
-        uniqueTeacherIds,
-        examSession.date
+      // Chặn trùng lịch theo khoảng thời gian (không chỉ cùng giờ bắt đầu)
+      throwIfScheduleConflict(
+        await this.examSessionTeacherRepo.findActiveAssignmentsWithSchedule(uniqueTeacherIds, examSessionId),
+        examSession.date,
+        examSession.duration
       );
-
-      if (conflictAssignments.length > 0) {
-        throw new BadRequestException({
-          message: 'Giáo viên đã đươc phân công coi ca thi cùng thời gian'
-        });
-      }
     }
 
     const result = await this.examSessionTeacherRepo.createMany(
@@ -161,6 +160,14 @@ export class ExamSessionTeacherService {
   }
 
   async deleteById(examSessionTeacherId: string) {
+    const assignment = await this.examSessionTeacherRepo.findAssignmentWithSessionStatus(examSessionTeacherId);
+    if (!assignment) {
+      throw new NotFoundException('Không tìm thấy dữ liệu');
+    }
+    // Ca đang diễn ra / tạm dừng phải luôn có giám thị phụ trách
+    if (assignment.examSession.status !== ExamSessionStatus.NOT_STARTED) {
+      throw new BadRequestException('Không thể gỡ giám thị khi ca thi đã bắt đầu hoặc đã kết thúc');
+    }
     return this.examSessionTeacherRepo.deleteById(examSessionTeacherId);
   }
 

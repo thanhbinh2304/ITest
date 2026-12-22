@@ -1,3 +1,5 @@
+import { UserRole } from 'common/enums';
+import { Roles } from 'common/decorators';
 import { Body, Controller, Delete, Post, UploadedFile } from '@nestjs/common';
 import { FileUploadInterceptor, PdfUploadInterceptor } from 'common/interceptors';
 import { env } from 'config';
@@ -24,16 +26,19 @@ export class StorageController {
     bodyType: DeleteDto,
     status: 200
   })
+  @Roles(UserRole.ADMIN, UserRole.TEACHER)
   @Delete('exam-pdf')
   async deleteExamPdf(@Body('filePath') filePath: string) {
     return this.storageService.deleteFile(filePath, env.SUPABASE_STORAGE_BUCKET_EXAM);
   }
+  @Roles(UserRole.STUDENT)
   @Post('student-answer-file')
   @FileUploadInterceptor()
   async uploadStudentAnswerFile(@UploadedFile() file: Express.Multer.File) {
     return this.storageService.uploadFile(file, env.SUPABASE_STORAGE_BUCKET_EXAM, { folder: 'student_answer' });
   }
 
+  @Roles(UserRole.ADMIN, UserRole.TEACHER)
   @Post('exam-pdf-exams')
   @PdfUploadInterceptor()
   async uploadExamPdfExams(@UploadedFile() file: Express.Multer.File) {

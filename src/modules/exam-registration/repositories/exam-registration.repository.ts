@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { ExamRegistration, Prisma } from 'generated/prisma/client';
-import { ExamRegistrationStatusType, ExamSessionStatus } from 'generated/prisma/enums';
+import { ExamAttemptStatus, ExamRegistrationStatusType, ExamSessionStatus } from 'generated/prisma/enums';
 import { PrismaService } from 'modules/prisma/prisma.service';
 import { SortOrder } from 'common/enums';
 
@@ -30,8 +30,8 @@ export class ExamRegistrationRepository {
   async findByStudentCodeAndExamSessionId(
     examSessionId: string,
     studentCode: string
-  ): Promise<ExamRegistration | null> {
-    return await this.prisma.examRegistration.findUnique({
+  ): Promise<(ExamRegistration & { examAttempt: { status: ExamAttemptStatus } | null }) | null> {
+    const registration = await this.prisma.examRegistration.findUnique({
       where: {
         studentCode_examSessionId: {
           studentCode,
@@ -39,6 +39,13 @@ export class ExamRegistrationRepository {
         }
       }
     });
+    if (!registration) return null;
+    // Kèm lượt làm bài (nếu có) để nghiệp vụ biết thí sinh đã bắt đầu thi hay chưa
+    const examAttempt = await this.prisma.examAttempt.findFirst({
+      where: { examSessionId, student: { studentCode } },
+      select: { status: true }
+    });
+    return { ...registration, examAttempt };
   }
 
   async findManyByExamSessionIdAndStudentCodes(
@@ -122,10 +129,11 @@ export class ExamRegistrationRepository {
 
   async updateByExamSessionId(
     examSessionId: string,
-    data: Prisma.ExamRegistrationUpdateInput
+    data: Prisma.ExamRegistrationUpdateInput,
+    status?: ExamRegistrationStatusType
   ): Promise<Prisma.BatchPayload> {
     return await this.prisma.examRegistration.updateMany({
-      where: { examSessionId },
+      where: { examSessionId, ...(status && { status }) },
       data
     });
   }
@@ -157,6 +165,7 @@ export class ExamRegistrationRepository {
     query: ExamRegistrationSearchDto
   ): Promise<
     Array<{
+      registrationId: string;
       candidateNumber: string;
       studentCode: string;
       fullName: string;
@@ -170,8 +179,11 @@ export class ExamRegistrationRepository {
     // Validate sortOrder (enum)
     sortOrder = sortOrder === 'desc' ? SortOrder.DESC : SortOrder.ASC;
 
+    const { search, status } = query;
+    // Cùng điều kiện lọc với countWithSearch để danh sách và tổng số khớp nhau
     const result = await this.prisma.$queryRaw`
       SELECT 
+        er.exam_registration_id AS "registrationId",
         er.candidate_number AS "candidateNumber",
         er.student_code AS "studentCode",
         er.full_name AS "fullName",
@@ -181,11 +193,22 @@ export class ExamRegistrationRepository {
       FROM exam_registrations er
       JOIN students s ON er.student_code = s.student_code
       WHERE er.exam_session_id = ${examSessionId}
+      ${status ? Prisma.sql`AND er.status::text = ${status}` : Prisma.empty}
+      ${
+        search
+          ? Prisma.sql`AND (
+              er.candidate_number ILIKE ${'%' + search + '%'}
+              OR er.student_code ILIKE ${'%' + search + '%'}
+              OR er.full_name ILIKE ${'%' + search + '%'}
+            )`
+          : Prisma.empty
+      }
       ORDER BY er.full_name ${Prisma.raw(sortOrder)}
       LIMIT ${limit} OFFSET ${skip}
     `;
 
     return result as Array<{
+      registrationId: string;
       candidateNumber: string;
       studentCode: string;
       fullName: string;
@@ -204,7 +227,7 @@ export class ExamRegistrationRepository {
     FROM exam_registrations er
     INNER JOIN students s ON er.student_code = s.student_code
     WHERE er.exam_session_id = ${examSessionId}
-    ${status ? Prisma.sql`AND er.status = ${status}` : Prisma.empty}
+    ${status ? Prisma.sql`AND er.status::text = ${status}` : Prisma.empty}
     ${
       search
         ? Prisma.sql`AND (

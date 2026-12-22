@@ -1,6 +1,7 @@
+import { UserRole } from 'common/enums';
 import { Body, Controller, Get, Put } from '@nestjs/common';
 import { ApiBearerAuth } from '@nestjs/swagger';
-import { ResponseMessage } from 'common/decorators';
+import { Public, ResponseMessage, Roles } from 'common/decorators';
 import { SwaggerDoc } from 'common/swagger';
 
 import { SettingService } from '../services/setting.service';
@@ -16,6 +17,7 @@ export class SettingController {
     description: 'Get current setting with signed URLs for logo, background image, and audio test',
     status: 200
   })
+  @Public() // trang chủ (chưa đăng nhập) cần ảnh nền
   @Get()
   @ResponseMessage('Lấy cấu hình thành công')
   async getSetting() {
@@ -28,6 +30,7 @@ export class SettingController {
     bodyType: UpdateSettingDto,
     status: 200
   })
+  @Roles(UserRole.ADMIN)
   @Put('')
   @ResponseMessage('Cập nhật cấu hình thành công')
   async updateSetting(@Body() dto: UpdateSettingDto) {
